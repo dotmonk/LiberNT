@@ -7,6 +7,7 @@
 
 #include <apitest.h>
 #include <pcibd.h>
+#include <txrts.h>
 
 static
 VOID
@@ -71,4 +72,15 @@ START_TEST(PciTx)
     RtwPciParseRelease(0x00001F00, &Sequence, &Qsel);
     ok_int(Sequence, 0);
     ok_int(Qsel, 0x1F);
+}
+
+START_TEST(TxRts)
+{
+    ok_int(RtwTxWantRts(FALSE, 1500, 2347), FALSE);
+    ok_int(RtwTxWantRts(FALSE, 2347, 2347), FALSE);
+    ok_int(RtwTxWantRts(FALSE, 2348, 2347), TRUE);
+    ok_int(RtwTxWantRts(TRUE, 4096, 2347), FALSE);
+    ok_int(RtwTxWantRts(TRUE, 1, 0), FALSE);
+    ok_int(RtwTxWantRts(FALSE, 1, 0), TRUE);
+    ok_int(RtwTxWantRts(FALSE, 0, 0), FALSE);
 }

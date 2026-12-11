@@ -7,6 +7,7 @@
  */
 
 #include "rtw8852bs.h"
+#include "txrts.h"
 #include <rsna_ccmp.h>
 
 #define NDEBUG
@@ -141,7 +142,9 @@ RtwTxFrame(
                ((ULONG)Rate << RTW_WD_INFO0_DATA_RATE_SHIFT) |
                (Management ? RTW_WD_INFO0_DISDATAFB : 0));
     RtwPutLe32(Wd + RTW_WD_BODY_LENGTH + 4, (ULONG)LowestRate << RTW_WD_INFO1_RTY_LOWEST_SHIFT);
-    RtwPutLe32(Wd + RTW_WD_BODY_LENGTH + 16, (Group ? 0 : RTW_WD_INFO4_RTS_EN) | RTW_WD_INFO4_HW_RTS_EN);
+    RtwPutLe32(Wd + RTW_WD_BODY_LENGTH + 16,
+               (RtwTxWantRts(Group, Length, Adapter->RtsThreshold) ? RTW_WD_INFO4_RTS_EN : 0) |
+               RTW_WD_INFO4_HW_RTS_EN);
     RtlCopyMemory(Wd + RTW_WD_LENGTH, Frame, Length);
 
 #if defined(RTW_BUS_PCIE)
