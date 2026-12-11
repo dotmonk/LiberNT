@@ -207,6 +207,7 @@ add_executable(bootmgfw
     bootmgr/app.c
     bootmgr/logo.c
     bootmgr/main.c
+    bootmgr/sbat.c
     bootmgr/startup.c)
 if(ARCH STREQUAL "ppc")
     set_target_properties(bootmgfw PROPERTIES OUTPUT_NAME bootmgr)
