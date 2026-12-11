@@ -214,6 +214,9 @@ typedef struct _RTW_ADAPTER
     RTW_PCI_RING PciRx[RTW_PCI_RX_RINGS];
     KSPIN_LOCK PciReleaseLock;
     NDIS_HANDLE InterruptHandle;
+    KEVENT PciRxEvent;
+    PKTHREAD PciTxThread;
+    KEVENT PciTxStopped;
     KMUTEX IoLock;
     PUCHAR Scratch;
     PMDL ScratchMdl;

@@ -503,7 +503,10 @@ RtwPciProcessReleases(
         RtwPciParseRelease(RtwLe32(Data + Offset), &Sequence, &Qsel);
         Index = RtwPciQselToRing(Qsel);
         if (Index < RTW_PCI_CH12_RING && Sequence < Adapter->PciTx[Index].Length)
+        {
             InterlockedAnd((volatile LONG *)&Adapter->PciTx[Index].Busy, ~(LONG)(1UL << Sequence));
+            KeSetEvent(&Adapter->WorkerEvent, IO_NETWORK_INCREMENT, FALSE);
+        }
     }
 }
 
@@ -561,7 +564,7 @@ RtwPciWritePacket(
         return STATUS_INVALID_PARAMETER;
 
     Slot = Ring->Wp;
-    for (Elapsed = 0; Ring->Busy & (1UL << Slot); Elapsed += 10)
+    for (Elapsed = 0; Ring->Busy & (1UL << Slot); Elapsed += 1000)
     {
         if (Adapter->IoError || Elapsed >= RTW_PCI_TX_POLL_US)
         {
@@ -569,7 +572,7 @@ RtwPciWritePacket(
             return STATUS_DEVICE_BUSY;
         }
         RtwPciServiceReleases(Adapter);
-        KeStallExecutionProcessor(10);
+        RtwSleep(1);
     }
 
     Wd = Ring->Buffers + Slot * RTW_PCI_TX_SLOT_SIZE;
@@ -711,7 +714,7 @@ RtwPciInterruptDpc(
     UNREFERENCED_PARAMETER(ReceiveThrottleParameters);
     UNREFERENCED_PARAMETER(NdisReserved2);
 
-    KeSetEvent(&Adapter->WorkerEvent, IO_NO_INCREMENT, FALSE);
+    KeSetEvent(&Adapter->PciRxEvent, IO_NETWORK_INCREMENT, FALSE);
 }
 
 static
@@ -855,7 +858,7 @@ RtwPciWorkerThread(
     Timeout.QuadPart = -10LL * 1000 * 20;
     while (!Adapter->WorkerStop)
     {
-        KeWaitForSingleObject(&Adapter->WorkerEvent, Executive, KernelMode, FALSE, &Timeout);
+        KeWaitForSingleObject(&Adapter->PciRxEvent, Executive, KernelMode, FALSE, &Timeout);
         if (Adapter->WorkerStop)
             break;
 
@@ -871,13 +874,34 @@ RtwPciWorkerThread(
 
         RtwPciServiceRxRing(Adapter, RTW_PCI_RXQ);
         RtwPciServiceReleases(Adapter);
-        RtwTxPump(Adapter);
 
         if (Adapter->InterruptHandle)
             RtwPciMaskInterrupts(Adapter, TRUE);
     }
 
     KeSetEvent(&Adapter->WorkerStopped, IO_NO_INCREMENT, FALSE);
+    PsTerminateSystemThread(STATUS_SUCCESS);
+}
+
+static
+VOID
+NTAPI
+RtwPciTxThread(
+    _In_ PVOID Context)
+{
+    PRTW_ADAPTER Adapter = Context;
+    LARGE_INTEGER Timeout;
+
+    Timeout.QuadPart = -10LL * 1000 * 20;
+    while (!Adapter->WorkerStop)
+    {
+        KeWaitForSingleObject(&Adapter->WorkerEvent, Executive, KernelMode, FALSE, &Timeout);
+        if (Adapter->WorkerStop)
+            break;
+        RtwTxPump(Adapter);
+    }
+
+    KeSetEvent(&Adapter->PciTxStopped, IO_NO_INCREMENT, FALSE);
     PsTerminateSystemThread(STATUS_SUCCESS);
 }
 
@@ -890,12 +914,20 @@ RtwStartRx(
 
     KeInitializeEvent(&Adapter->WorkerEvent, SynchronizationEvent, FALSE);
     KeInitializeEvent(&Adapter->WorkerStopped, NotificationEvent, FALSE);
+    KeInitializeEvent(&Adapter->PciRxEvent, SynchronizationEvent, FALSE);
+    KeInitializeEvent(&Adapter->PciTxStopped, NotificationEvent, FALSE);
     Adapter->WorkerStop = FALSE;
 
     Status = PsCreateSystemThread(&Thread, THREAD_ALL_ACCESS, NULL, NULL, NULL, RtwPciWorkerThread, Adapter);
     if (!NT_SUCCESS(Status))
         return Status;
     ObReferenceObjectByHandle(Thread, THREAD_ALL_ACCESS, NULL, KernelMode, (PVOID *)&Adapter->WorkerThread, NULL);
+    ZwClose(Thread);
+
+    Status = PsCreateSystemThread(&Thread, THREAD_ALL_ACCESS, NULL, NULL, NULL, RtwPciTxThread, Adapter);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    ObReferenceObjectByHandle(Thread, THREAD_ALL_ACCESS, NULL, KernelMode, (PVOID *)&Adapter->PciTxThread, NULL);
     ZwClose(Thread);
 
     RtwPciRegisterInterrupt(Adapter);
@@ -916,10 +948,17 @@ RtwStopRx(
         Adapter->InterruptHandle = NULL;
     }
 
+    Adapter->WorkerStop = TRUE;
+    if (Adapter->PciTxThread)
+    {
+        KeSetEvent(&Adapter->WorkerEvent, IO_NO_INCREMENT, FALSE);
+        KeWaitForSingleObject(&Adapter->PciTxStopped, Executive, KernelMode, FALSE, NULL);
+        ObDereferenceObject(Adapter->PciTxThread);
+        Adapter->PciTxThread = NULL;
+    }
     if (Adapter->WorkerThread)
     {
-        Adapter->WorkerStop = TRUE;
-        KeSetEvent(&Adapter->WorkerEvent, IO_NO_INCREMENT, FALSE);
+        KeSetEvent(&Adapter->PciRxEvent, IO_NO_INCREMENT, FALSE);
         KeWaitForSingleObject(&Adapter->WorkerStopped, Executive, KernelMode, FALSE, NULL);
         ObDereferenceObject(Adapter->WorkerThread);
         Adapter->WorkerThread = NULL;
