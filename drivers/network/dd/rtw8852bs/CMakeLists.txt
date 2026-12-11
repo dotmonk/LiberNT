@@ -40,7 +40,7 @@ if(ENABLE_RTW8852BS)
 endif()
 
 if(ENABLE_RTW8852BE)
-    add_library(rtw8852be MODULE ${SOURCE} pci.c rtw8852be.rc)
+    add_library(rtw8852be MODULE ${SOURCE} pci.c pcibd.h rtw8852be.rc)
     target_compile_definitions(rtw8852be PRIVATE RTW_BUS_PCIE)
     set_module_type(rtw8852be kernelmodedriver)
     target_link_libraries(rtw8852be rsna_supplicant)

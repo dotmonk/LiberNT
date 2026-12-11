@@ -37,12 +37,14 @@
 #if defined(RTW_BUS_PCIE)
 #define RTW_EFUSE_MAC_OFFSET            RTW_EFUSE_PCIE_MAC_OFFSET
 #define RTW_HCI_HIMR                    R_AX_PCIE_HIMR00
+#define RTW_H2C_FULL_COND               1
 #define RtwBusOpen                      RtwPciOpen
 #define RtwBusClose                     RtwPciClose
 #define RtwBusWritePacket               RtwPciWritePacket
 #else
 #define RTW_EFUSE_MAC_OFFSET            RTW_EFUSE_SDIO_MAC_OFFSET
 #define RTW_HCI_HIMR                    R_AX_SDIO_HIMR
+#define RTW_H2C_FULL_COND               0
 #define RtwBusOpen                      RtwSdioOpen
 #define RtwBusClose                     RtwSdioClose
 #define RtwBusWritePacket               RtwSdioWritePacket
@@ -174,6 +176,23 @@ typedef enum _RTW_COMMAND
     RtwCommandReset
 } RTW_COMMAND;
 
+#define RTW_PCI_TX_RINGS                7
+#define RTW_PCI_RX_RINGS                2
+#define RTW_PCI_TX_RING_LENGTH          32
+#define RTW_PCI_RX_RING_LENGTH          32
+#define RTW_PCI_RX_BUFFER_SIZE          (11454 + 40 + 4)
+
+typedef struct _RTW_PCI_RING
+{
+    PUCHAR Descriptors;
+    NDIS_PHYSICAL_ADDRESS DescriptorsPa;
+    PUCHAR Buffers;
+    NDIS_PHYSICAL_ADDRESS BuffersPa;
+    ULONG BufferSize;
+    USHORT Length;
+    USHORT Wp;
+} RTW_PCI_RING, *PRTW_PCI_RING;
+
 typedef struct _RTW_ADAPTER
 {
     NDIS_HANDLE MiniportAdapterHandle;
@@ -185,6 +204,9 @@ typedef struct _RTW_ADAPTER
     PNDIS_RESOURCE_LIST AllocatedResources;
     PUCHAR Registers;
     ULONG RegistersLength;
+    NDIS_HANDLE DmaHandle;
+    RTW_PCI_RING PciTx[RTW_PCI_TX_RINGS];
+    RTW_PCI_RING PciRx[RTW_PCI_RX_RINGS];
     KMUTEX IoLock;
     PUCHAR Scratch;
     PMDL ScratchMdl;
@@ -397,6 +419,10 @@ RtwPciOpen(
 
 VOID
 RtwPciClose(
+    _In_ PRTW_ADAPTER Adapter);
+
+NTSTATUS
+RtwPciPreInit(
     _In_ PRTW_ADAPTER Adapter);
 
 NTSTATUS

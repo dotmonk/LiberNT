@@ -446,18 +446,20 @@ RtwMacPreInit(
 
     RtwWrite32Clear(Adapter, R_AX_HCI_FC_CTRL, B_AX_HCI_FC_EN | B_AX_HCI_FC_CH12_EN);
     RtwWrite32(Adapter, R_AX_CH_PAGE_CTRL, H2cPrecost << B_AX_PREC_PAGE_CH12_SHIFT);
-    RtwWrite32Mask(Adapter, R_AX_HCI_FC_CTRL, B_AX_HCI_FC_CH12_FULL_COND_MASK, 0);
+    RtwWrite32Mask(Adapter, R_AX_HCI_FC_CTRL, B_AX_HCI_FC_CH12_FULL_COND_MASK, RTW_H2C_FULL_COND);
     RtwWrite32(Adapter, R_AX_HCI_FC_CTRL,
                (RtwRead32(Adapter, R_AX_HCI_FC_CTRL) & ~B_AX_HCI_FC_EN) | B_AX_HCI_FC_CH12_EN);
 
-#if !defined(RTW_BUS_PCIE)
+#if defined(RTW_BUS_PCIE)
+    return RtwPciPreInit(Adapter);
+#else
     RtwWrite32Set(Adapter, R_AX_HCI_OPT_CTRL, B_AX_SDIO_DATA_PAD_SMT);
     RtwWrite32(Adapter, R_AX_SDIO_TX_CTRL,
                (RtwRead32(Adapter, R_AX_SDIO_TX_CTRL) & ~B_AX_CMD53_TX_FORMAT) | B_AX_RXINT_READ_MASK_DIS);
     RtwWrite16(Adapter, R_AX_SDIO_BUS_CTRL, RtwRead16(Adapter, R_AX_SDIO_BUS_CTRL) | (USHORT)B_AX_EN_RPT_TXCRC);
-#endif
 
     return STATUS_SUCCESS;
+#endif
 }
 
 NTSTATUS

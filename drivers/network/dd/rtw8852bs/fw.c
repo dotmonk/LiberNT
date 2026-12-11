@@ -155,7 +155,9 @@ RtwSendH2cPacket(
     _In_ ULONG PayloadLength)
 {
     ULONG Length = RTW_WD_BODY_LENGTH + PayloadLength;
+#if !defined(RTW_BUS_PCIE)
     ULONG Required, Available, Poll;
+#endif
     PUCHAR Wd = Adapter->TxBuffer;
 
     if (Length > RTW_TX_BUFFER_SIZE)
@@ -165,6 +167,7 @@ RtwSendH2cPacket(
     RtwPutLe32(Wd, ((ULONG)RTW_DMA_CH_H2C << RTW_WD_CHANNEL_DMA_SHIFT) | (FirmwareData ? RTW_WD_FW_DL : 0));
     RtwPutLe32(Wd + 8, PayloadLength & RTW_WD_TXPKT_SIZE_MASK);
 
+#if !defined(RTW_BUS_PCIE)
     Required = ((PayloadLength + 127) / 128) * 2;
     for (Poll = 0; ; Poll++)
     {
@@ -178,6 +181,7 @@ RtwSendH2cPacket(
         }
         KeStallExecutionProcessor(50);
     }
+#endif
 
     return RtwBusWritePacket(Adapter, RTW_DMA_CH_H2C, Length);
 }
