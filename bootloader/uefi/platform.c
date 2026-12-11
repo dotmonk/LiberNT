@@ -54,6 +54,52 @@ static EFI_GUID FwEdidActiveGuid = EFI_EDID_ACTIVE_PROTOCOL_GUID;
 static EFI_GUID FwSystemResourceTableGuid = EFI_SYSTEM_RESOURCE_TABLE_GUID;
 static EFI_GUID FwGraphicsOutputTransformGuid =
     {0xac775d0f, 0x1199, 0x42e2, {0x92, 0x00, 0x71, 0xdc, 0x78, 0xaa, 0x65, 0xbb}};
+static EFI_GUID FwShimLockGuid =
+    {0x605dab50, 0xe046, 0x4300, {0xab, 0xb6, 0x3d, 0xd8, 0x10, 0xdd, 0x8b, 0x23}};
+static EFI_GUID FwSecurityArchGuid =
+    {0xa46423e3, 0x4617, 0x49f1, {0xb9, 0xff, 0xd1, 0xbf, 0xa9, 0x11, 0x58, 0x39}};
+static EFI_GUID FwSecurity2ArchGuid =
+    {0x94ab2f58, 0x1438, 0x4ef1, {0x91, 0x52, 0x18, 0x94, 0x1a, 0x3a, 0x0e, 0x68}};
+
+#if defined(__x86_64__)
+#define FW_SHIMAPI __attribute__((sysv_abi))
+#else
+#define FW_SHIMAPI
+#endif
+
+typedef struct _FW_SHIM_LOCK
+{
+    EFI_STATUS (FW_SHIMAPI *Verify)(VOID* Buffer, UINT32 Size);
+    PVOID Hash;
+    PVOID Context;
+} FW_SHIM_LOCK;
+
+typedef struct _FW_SECURITY_ARCH FW_SECURITY_ARCH;
+typedef EFI_STATUS (EFIAPI *FW_FILE_AUTHENTICATION_STATE)(
+    _In_ const FW_SECURITY_ARCH* This,
+    _In_ UINT32 AuthenticationStatus,
+    _In_opt_ const EFI_DEVICE_PATH_PROTOCOL* File);
+struct _FW_SECURITY_ARCH
+{
+    FW_FILE_AUTHENTICATION_STATE FileAuthenticationState;
+};
+
+typedef struct _FW_SECURITY2_ARCH FW_SECURITY2_ARCH;
+typedef EFI_STATUS (EFIAPI *FW_FILE_AUTHENTICATION)(
+    _In_ const FW_SECURITY2_ARCH* This,
+    _In_opt_ const EFI_DEVICE_PATH_PROTOCOL* DevicePath,
+    _In_opt_ VOID* FileBuffer,
+    _In_ UINTN FileSize,
+    _In_ BOOLEAN BootPolicy);
+struct _FW_SECURITY2_ARCH
+{
+    FW_FILE_AUTHENTICATION FileAuthentication;
+};
+
+static PVOID FwShimImage;
+static UINTN FwShimImageSize;
+static FW_FILE_AUTHENTICATION_STATE FwFileAuthenticationState;
+static FW_FILE_AUTHENTICATION FwFileAuthentication;
 
 static
 PVOID
@@ -520,6 +566,89 @@ UefiFileDevicePath(
     return (EFI_DEVICE_PATH_PROTOCOL *)Buffer;
 }
 
+static
+EFI_STATUS
+EFIAPI
+FwShimFileAuthenticationState(
+    _In_ const FW_SECURITY_ARCH* This,
+    _In_ UINT32 AuthenticationStatus,
+    _In_opt_ const EFI_DEVICE_PATH_PROTOCOL* File)
+{
+    if (FwShimImage)
+        return EFI_SUCCESS;
+    return FwFileAuthenticationState(This, AuthenticationStatus, File);
+}
+
+static
+EFI_STATUS
+EFIAPI
+FwShimFileAuthentication(
+    _In_ const FW_SECURITY2_ARCH* This,
+    _In_opt_ const EFI_DEVICE_PATH_PROTOCOL* DevicePath,
+    _In_opt_ VOID* FileBuffer,
+    _In_ UINTN FileSize,
+    _In_ BOOLEAN BootPolicy)
+{
+    if (FwShimImage && FileBuffer && FileSize == FwShimImageSize &&
+        RtlEqualMemory(FileBuffer, FwShimImage, FileSize))
+    {
+        return EFI_SUCCESS;
+    }
+    return FwFileAuthentication(This, DevicePath, FileBuffer, FileSize, BootPolicy);
+}
+
+static
+EFI_STATUS
+FwShimLoadImage(
+    _In_opt_ EFI_DEVICE_PATH_PROTOCOL* DevicePath,
+    _In_reads_bytes_(Size) PVOID Image,
+    _In_ UINTN Size,
+    _Out_ EFI_HANDLE* Loaded)
+{
+    EFI_BOOT_SERVICES* BootServices = GlobalSystemTable->BootServices;
+    FW_SECURITY2_ARCH* Security2 = NULL;
+    FW_SECURITY_ARCH* Security = NULL;
+    FW_SHIM_LOCK* Shim;
+    EFI_STATUS Status;
+
+#if defined(_MSC_VER) && defined(_M_AMD64) && !defined(__clang__)
+    return EFI_UNSUPPORTED;
+#else
+    if (Size > MAXULONG ||
+        EFI_ERROR(BootServices->LocateProtocol(&FwShimLockGuid, NULL, (VOID**)&Shim)) || !Shim->Verify)
+    {
+        return EFI_UNSUPPORTED;
+    }
+
+    Status = Shim->Verify(Image, (UINT32)Size);
+    if (EFI_ERROR(Status))
+        return EFI_SECURITY_VIOLATION;
+
+    if (!EFI_ERROR(BootServices->LocateProtocol(&FwSecurity2ArchGuid, NULL, (VOID**)&Security2)) && Security2)
+    {
+        FwFileAuthentication = Security2->FileAuthentication;
+        Security2->FileAuthentication = FwShimFileAuthentication;
+    }
+    if (!EFI_ERROR(BootServices->LocateProtocol(&FwSecurityArchGuid, NULL, (VOID**)&Security)) && Security)
+    {
+        FwFileAuthenticationState = Security->FileAuthenticationState;
+        Security->FileAuthenticationState = FwShimFileAuthenticationState;
+    }
+
+    FwShimImage = Image;
+    FwShimImageSize = Size;
+    Status = BootServices->LoadImage(FALSE, GlobalImageHandle, DevicePath, Image, Size, Loaded);
+    FwShimImage = NULL;
+    FwShimImageSize = 0;
+
+    if (Security)
+        Security->FileAuthenticationState = FwFileAuthenticationState;
+    if (Security2)
+        Security2->FileAuthentication = FwFileAuthentication;
+    return Status;
+#endif
+}
+
 EFI_STATUS
 UefiLoadImage(
     _In_opt_ EFI_DEVICE_PATH_PROTOCOL* DevicePath,
@@ -529,10 +658,13 @@ UefiLoadImage(
 {
     EFI_BOOT_SERVICES* BootServices = GlobalSystemTable->BootServices;
     EFI_HANDLE Loaded = NULL;
-    EFI_STATUS Status;
+    EFI_STATUS Status = EFI_UNSUPPORTED;
 
     *Handle = NULL;
-    Status = BootServices->LoadImage(FALSE, GlobalImageHandle, DevicePath, Image, Size, &Loaded);
+    if (Image)
+        Status = FwShimLoadImage(DevicePath, Image, Size, &Loaded);
+    if (Status == EFI_UNSUPPORTED)
+        Status = BootServices->LoadImage(FALSE, GlobalImageHandle, DevicePath, Image, Size, &Loaded);
     if (Status == EFI_SECURITY_VIOLATION && Loaded)
         BootServices->UnloadImage(Loaded);
     if (Status == EFI_SECURITY_VIOLATION || Status == EFI_ACCESS_DENIED)
