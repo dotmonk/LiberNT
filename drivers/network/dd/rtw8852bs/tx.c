@@ -47,6 +47,7 @@
 #define RTW_TX_CHANNEL_MAX_PAGES        102
 #define RTW_TX_POLLS                    2000
 
+#if !defined(RTW_BUS_PCIE)
 static
 ULONG
 RtwTxUsedPages(
@@ -86,6 +87,7 @@ RtwTxWaitPages(
     DPRINT1("RTW8852BS: TX channel %u full, used %lu public %lu need %lu\n", Channel, Used, Public, PlePages);
     return STATUS_DEVICE_BUSY;
 }
+#endif
 
 NTSTATUS
 RtwTxFrame(
@@ -142,9 +144,13 @@ RtwTxFrame(
     RtwPutLe32(Wd + RTW_WD_BODY_LENGTH + 16, (Group ? 0 : RTW_WD_INFO4_RTS_EN) | RTW_WD_INFO4_HW_RTS_EN);
     RtlCopyMemory(Wd + RTW_WD_LENGTH, Frame, Length);
 
+#if defined(RTW_BUS_PCIE)
+    Status = RtwBusWritePacket(Adapter, Channel, RTW_WD_LENGTH + Length);
+#else
     Status = RtwTxWaitPages(Adapter, Channel, RTW_WD_LENGTH + Length);
     if (NT_SUCCESS(Status))
         Status = RtwBusWritePacket(Adapter, Channel, RTW_WD_LENGTH + Length);
+#endif
 
     ExReleaseFastMutex(&Adapter->TxLock);
     return Status;

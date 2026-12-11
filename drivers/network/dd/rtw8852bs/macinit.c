@@ -21,12 +21,21 @@ typedef struct _RTW_HFC_CHANNEL
     BOOLEAN Group1;
 } RTW_HFC_CHANNEL;
 
+#if defined(RTW_BUS_PCIE)
+static const RTW_HFC_CHANNEL RtwHfcChannels[RTW_DMA_CH_COUNT] =
+{
+    { 5, 341, FALSE }, { 5, 341, FALSE }, { 4, 342, FALSE }, { 4, 342, FALSE },
+    { 0, 0, FALSE }, { 0, 0, FALSE }, { 0, 0, FALSE }, { 0, 0, FALSE },
+    { 4, 342, FALSE }, { 4, 342, FALSE }, { 0, 0, FALSE }, { 0, 0, FALSE },
+};
+#else
 static const RTW_HFC_CHANNEL RtwHfcChannels[RTW_DMA_CH_COUNT] =
 {
     { 2, 102, FALSE }, { 2, 102, FALSE }, { 2, 102, FALSE }, { 2, 102, FALSE },
     { 0, 0, TRUE }, { 0, 0, TRUE }, { 0, 0, TRUE }, { 0, 0, TRUE },
     { 2, 102, FALSE }, { 2, 102, FALSE }, { 0, 0, TRUE }, { 0, 0, TRUE },
 };
+#endif
 
 static
 ULONG
@@ -125,15 +134,26 @@ NTSTATUS
 RtwInitDle(
     _In_ PRTW_ADAPTER Adapter)
 {
+#if defined(RTW_BUS_PCIE)
+    static const USHORT WdeQuota[] = { 446, 48, 0, 16 };
+#else
     static const USHORT WdeQuota[] = { 112, 8, 0, 6 };
+#endif
     static const ULONG WdeQuotaRegister[] =
     {
         R_AX_WDE_QTA0_CFG, R_AX_WDE_QTA1_CFG, R_AX_WDE_QTA3_CFG, R_AX_WDE_QTA4_CFG,
     };
+#if defined(RTW_BUS_PCIE)
+    static const USHORT PleMin[] = { 147, 0, 16, 20, 17, 13, 89, 0, 32, 14, 8 };
+    static const USHORT PleMax[] = { 147, 0, 16, 20, 157, 13, 229, 0, 172, 14, 24 };
+    const ULONG WdeLinkPages = 510, WdeUnlinkPages = 2, WdePageSize = 64;
+    const ULONG PleLinkPages = 496;
+#else
     static const USHORT PleMin[] = { 320, 0, 16, 16, 26, 0, 178, 0, 16, 1, 8 };
     static const USHORT PleMax[] = { 320, 0, 123, 16, 133, 0, 285, 0, 123, 1, 24 };
     const ULONG WdeLinkPages = 126, WdeUnlinkPages = 2, WdePageSize = 64;
     const ULONG PleLinkPages = 688;
+#endif
     ULONG Value, Bound, i;
     NTSTATUS Status;
 
@@ -172,8 +192,13 @@ VOID
 RtwInitHfc(
     _In_ PRTW_ADAPTER Adapter)
 {
+#if defined(RTW_BUS_PCIE)
+    const ULONG PublicGroup0 = 446, PublicGroup1 = 0, PublicMax = 446, WpThreshold = 0;
+    const ULONG Ch011Precost = 2, H2cPrecost = 40;
+#else
     const ULONG PublicGroup0 = 112, PublicGroup1 = 0, PublicMax = 112, WpThreshold = 0;
     const ULONG Ch011Precost = 1, H2cPrecost = 40;
+#endif
     ULONG Channel, Value;
 
     RtwWrite32Clear(Adapter, R_AX_HCI_FC_CTRL, B_AX_HCI_FC_EN | B_AX_HCI_FC_CH12_EN);
@@ -197,7 +222,12 @@ RtwInitHfc(
 
     Value = RtwRead32(Adapter, R_AX_HCI_FC_CTRL);
     Value &= ~(B_AX_HCI_FC_MODE_MASK | 0x00000FF0UL);
+#if defined(RTW_BUS_PCIE)
+    Value |= (RTW_HCIFC_POH << RtwFieldShift(B_AX_HCI_FC_MODE_MASK)) |
+             (1UL << RtwFieldShift(B_AX_HCI_FC_WD_FULL_COND_MASK));
+#else
     Value |= RTW_HCIFC_SDIO << RtwFieldShift(B_AX_HCI_FC_MODE_MASK);
+#endif
     RtwWrite32(Adapter, R_AX_HCI_FC_CTRL, Value);
 
     RtwWrite32Set(Adapter, R_AX_HCI_FC_CTRL, B_AX_HCI_FC_EN | B_AX_HCI_FC_CH12_EN);
@@ -248,7 +278,11 @@ NTSTATUS
 RtwInitCmac(
     _In_ PRTW_ADAPTER Adapter)
 {
+#if defined(RTW_BUS_PCIE)
+    const ULONG RxMaxLength = min(89UL * 128, 11454UL + 512) / 512;
+#else
     const ULONG RxMaxLength = min(127UL * 128, 11454UL + 512) / 512;
+#endif
     NTSTATUS Status;
     ULONG Value;
 
@@ -357,15 +391,26 @@ RtwMacInit(
     if (!NT_SUCCESS(Status))
         return Status;
 
+#if defined(RTW_BUS_PCIE)
+    RtwWrite32Mask(Adapter, R_AX_WDRLS_CFG, B_AX_WDRLS_MODE_MASK, RTW_RPR_MODE_POH);
+    RtwWrite32Set(Adapter, R_AX_RLSRPT0_CFG0, B_AX_RLSRPT0_FLTR_MAP_MASK);
+#else
     RtwWrite32Mask(Adapter, R_AX_WDRLS_CFG, B_AX_WDRLS_MODE_MASK, RTW_RPR_MODE_STF);
     RtwWrite32Clear(Adapter, R_AX_RLSRPT0_CFG0, B_AX_RLSRPT0_FLTR_MAP_MASK);
+#endif
     RtwWrite32Mask(Adapter, R_AX_RLSRPT0_CFG1, B_AX_RLSRPT0_AGGNUM_MASK, 30);
     RtwWrite32Mask(Adapter, R_AX_RLSRPT0_CFG1, B_AX_RLSRPT0_TO_MASK, 255);
 
+#if defined(RTW_BUS_PCIE)
+    RtwWrite32(Adapter, R_AX_PCIE_HISR00, RtwRead32(Adapter, R_AX_PCIE_HISR00));
+    RtwWrite32(Adapter, R_AX_HISR0, RtwRead32(Adapter, R_AX_HISR0));
+    return RtwPciPostInit(Adapter);
+#else
     RtwWrite32Clear(Adapter, R_AX_RXDMA_SETTING, B_AX_PLE_BURST_READ);
     RtwWrite32(Adapter, R_AX_RXAGG_0, B_AX_RXAGG_DMA_STORE | (RtwRead32(Adapter, R_AX_RXAGG_0) & B_AX_RXAGG_SW_EN));
 
     RtwWrite32(Adapter, R_AX_SDIO_HISR, RtwRead32(Adapter, R_AX_SDIO_HISR));
     RtwWrite32(Adapter, R_AX_HISR0, RtwRead32(Adapter, R_AX_HISR0));
     return STATUS_SUCCESS;
+#endif
 }

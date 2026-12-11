@@ -11,6 +11,11 @@
 #define RTW_PCI_TXBD_OPT_LS             0x4000
 #define RTW_PCI_BD_DMA_HI_SHIFT         6
 #define RTW_PCI_BD_DMA_HI_MASK          0x3FC0
+#define RTW_PCI_ADDR_INFO_LENGTH        8
+#define RTW_PCI_ADDR_MSDU_LS            0x8000
+#define RTW_PCI_WP_INFO_LENGTH          8
+#define RTW_PCI_TXWP_VALID              0x8000
+#define RTW_PCI_RING_NONE               0xFF
 
 static __inline
 VOID
@@ -32,6 +37,41 @@ RtwPciPutBd(
     Bd[5] = (UCHAR)(Low >> 8);
     Bd[6] = (UCHAR)(Low >> 16);
     Bd[7] = (UCHAR)(Low >> 24);
+}
+
+static __inline
+VOID
+RtwPciPutAddrInfo(
+    _Out_writes_bytes_(RTW_PCI_ADDR_INFO_LENGTH) PUCHAR Info,
+    _In_ USHORT Length,
+    _In_ ULONGLONG Address)
+{
+    RtwPciPutBd(Info, Length, RTW_PCI_ADDR_MSDU_LS | 1, Address);
+}
+
+static __inline
+UCHAR
+RtwPciQselToRing(
+    _In_ UCHAR Qsel)
+{
+    if (Qsel <= 0x0F)
+        return (UCHAR)(Qsel & 3);
+    if (Qsel == 0x12)
+        return 4;
+    if (Qsel == 0x11)
+        return 5;
+    return RTW_PCI_RING_NONE;
+}
+
+static __inline
+VOID
+RtwPciParseRelease(
+    _In_ ULONG Report,
+    _Out_ PUSHORT Sequence,
+    _Out_ PUCHAR Qsel)
+{
+    *Sequence = (USHORT)((Report >> 16) & 0x7FFF);
+    *Qsel = (UCHAR)((Report >> 8) & 0x1F);
 }
 
 #endif

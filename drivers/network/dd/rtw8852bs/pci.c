@@ -12,6 +12,15 @@
 #include <debug.h>
 
 #define RTW_PCI_CH12_RING                6
+#define RTW_PCI_RXQ                      0
+#define RTW_PCI_RPQ                      1
+#define RTW_PCI_RXBD_INFO_LENGTH         4
+#define RTW_PCI_RXBD_FS                  RTW_BIT(15)
+#define RTW_PCI_RXBD_LS                  RTW_BIT(14)
+#define RTW_PCI_RXBD_WRITE_SIZE_MASK     0x00003FFF
+
+C_ASSERT(RTW_PCI_RX_BUFFER_STRIDE % 64 == 0 && RTW_PCI_RX_BUFFER_STRIDE >= RTW_PCI_RX_BUFFER_SIZE);
+C_ASSERT(RTW_PCI_TX_SLOT_SIZE % 64 == 0 && RTW_PCI_TX_WD_SPACE % 64 == 0);
 #define RTW_PCI_TX_POLL_US               100000
 #define RTW_PCI_LBC_TIMER_2MS            8
 #define RTW_PCI_TX_BURST_2048B           7
@@ -207,16 +216,19 @@ RtwPciAllocateRings(
             return STATUS_INSUFFICIENT_RESOURCES;
     }
 
-    Ring = &Adapter->PciTx[RTW_PCI_CH12_RING];
-    Ring->BufferSize = RTW_TX_BUFFER_SIZE;
-    if (!RtwPciAllocate(Adapter, Ring->BufferSize, &Ring->Buffers, &Ring->BuffersPa))
-        return STATUS_INSUFFICIENT_RESOURCES;
+    for (i = 0; i < RTW_PCI_TX_RINGS; i++)
+    {
+        Ring = &Adapter->PciTx[i];
+        Ring->BufferSize = (i == RTW_PCI_CH12_RING) ? RTW_TX_BUFFER_SIZE : (ULONG)Ring->Length * RTW_PCI_TX_SLOT_SIZE;
+        if (!RtwPciAllocate(Adapter, Ring->BufferSize, &Ring->Buffers, &Ring->BuffersPa))
+            return STATUS_INSUFFICIENT_RESOURCES;
+    }
 
     for (i = 0; i < RTW_PCI_RX_RINGS; i++)
     {
         Ring = &Adapter->PciRx[i];
-        Ring->Length = RTW_PCI_RX_RING_LENGTH;
-        Ring->BufferSize = RTW_PCI_RX_BUFFER_SIZE;
+        Ring->Length = (i == RTW_PCI_RXQ) ? RTW_PCI_RXQ_RING_LENGTH : RTW_PCI_RPQ_RING_LENGTH;
+        Ring->BufferSize = RTW_PCI_RX_BUFFER_STRIDE;
         if (!RtwPciAllocate(Adapter, Ring->Length * RTW_PCI_BD_LENGTH, &Ring->Descriptors, &Ring->DescriptorsPa) ||
             !RtwPciAllocate(Adapter, Ring->Length * Ring->BufferSize, &Ring->Buffers, &Ring->BuffersPa))
         {
@@ -226,7 +238,7 @@ RtwPciAllocateRings(
         for (j = 0; j < Ring->Length; j++)
         {
             Pa.QuadPart = Ring->BuffersPa.QuadPart + (LONGLONG)j * Ring->BufferSize;
-            RtwPciPutBd(Ring->Descriptors + j * RTW_PCI_BD_LENGTH, (USHORT)Ring->BufferSize, 0, (ULONGLONG)Pa.QuadPart);
+            RtwPciPutBd(Ring->Descriptors + j * RTW_PCI_BD_LENGTH, RTW_PCI_RX_BUFFER_SIZE, 0, (ULONGLONG)Pa.QuadPart);
         }
     }
 
@@ -272,6 +284,7 @@ RtwPciOpen(
 
     KeInitializeMutex(&Adapter->IoLock, 0);
     ExInitializeFastMutex(&Adapter->TxLock);
+    KeInitializeSpinLock(&Adapter->PciReleaseLock);
 
     Adapter->TxBuffer = RtwAllocate(RTW_TX_BUFFER_SIZE);
     if (!Adapter->TxBuffer)
@@ -336,6 +349,7 @@ RtwPciResetRings(
         Tx = &RtwPciTxChannels[i];
         Ring = &Adapter->PciTx[i];
         Ring->Wp = 0;
+        Ring->Busy = 0;
         RtwWrite16(Adapter, Tx->Num, Ring->Length);
         RtwWrite32(Adapter, Tx->Bdram,
                    Tx->BdramStart | ((ULONG)Tx->BdramMax << 8) | ((ULONG)Tx->BdramMin << 16));
@@ -436,24 +450,19 @@ RtwPciPreInit(
     return STATUS_SUCCESS;
 }
 
+static
 NTSTATUS
-RtwPciWritePacket(
+RtwPciKick(
     _In_ PRTW_ADAPTER Adapter,
-    _In_ UCHAR Channel,
-    _In_ ULONG Length)
+    _In_ ULONG Index,
+    _In_ USHORT Length,
+    _In_ ULONGLONG Address)
 {
-    const RTW_PCI_TX_CHANNEL *Tx = &RtwPciTxChannels[RTW_PCI_CH12_RING];
-    PRTW_PCI_RING Ring = &Adapter->PciTx[RTW_PCI_CH12_RING];
+    const RTW_PCI_TX_CHANNEL *Tx = &RtwPciTxChannels[Index];
+    PRTW_PCI_RING Ring = &Adapter->PciTx[Index];
     ULONG Elapsed, HwIndex;
 
-    if (Channel != RTW_DMA_CH_H2C)
-        return STATUS_NOT_IMPLEMENTED;
-    if (!Ring->Buffers || Length > Ring->BufferSize)
-        return STATUS_INVALID_PARAMETER;
-
-    RtlCopyMemory(Ring->Buffers, Adapter->TxBuffer, Length);
-    RtwPciPutBd(Ring->Descriptors + Ring->Wp * RTW_PCI_BD_LENGTH, (USHORT)Length, RTW_PCI_TXBD_OPT_LS,
-                (ULONGLONG)Ring->BuffersPa.QuadPart);
+    RtwPciPutBd(Ring->Descriptors + Ring->Wp * RTW_PCI_BD_LENGTH, Length, RTW_PCI_TXBD_OPT_LS, Address);
     KeMemoryBarrier();
 
     Ring->Wp = (USHORT)((Ring->Wp + 1) % Ring->Length);
@@ -469,22 +478,450 @@ RtwPciWritePacket(
         KeStallExecutionProcessor(10);
     }
 
-    DPRINT1("RTW8852BE: H2C DMA stalled, host %u hardware %lu\n", Ring->Wp, HwIndex);
+    DPRINT1("RTW8852BE: TX DMA on channel %u stalled, host %u hardware %lu\n", Tx->Dma, Ring->Wp, HwIndex);
     return STATUS_IO_TIMEOUT;
+}
+
+static
+VOID
+RtwPciProcessReleases(
+    _In_ PRTW_ADAPTER Adapter,
+    _In_reads_bytes_(Size) const UCHAR *Data,
+    _In_ ULONG Size)
+{
+    ULONG Word0, Offset;
+    USHORT Sequence;
+    UCHAR Qsel, Index;
+
+    if (Size < RTW_RXD_SHORT_LENGTH)
+        return;
+
+    Word0 = RtwLe32(Data);
+    Offset = ((Word0 & RTW_BIT(31)) ? RTW_RXD_LONG_LENGTH : RTW_RXD_SHORT_LENGTH) + ((Word0 >> 28) & 0x7) * 8;
+    for (; Offset + 4 <= Size; Offset += 4)
+    {
+        RtwPciParseRelease(RtwLe32(Data + Offset), &Sequence, &Qsel);
+        Index = RtwPciQselToRing(Qsel);
+        if (Index < RTW_PCI_CH12_RING && Sequence < Adapter->PciTx[Index].Length)
+            InterlockedAnd((volatile LONG *)&Adapter->PciTx[Index].Busy, ~(LONG)(1UL << Sequence));
+    }
+}
+
+static
+VOID
+RtwPciServiceRxRing(
+    _In_ PRTW_ADAPTER Adapter,
+    _In_ ULONG Index);
+
+static
+VOID
+RtwPciServiceReleases(
+    _In_ PRTW_ADAPTER Adapter)
+{
+    KIRQL Irql;
+
+    KeAcquireSpinLock(&Adapter->PciReleaseLock, &Irql);
+    RtwPciServiceRxRing(Adapter, RTW_PCI_RPQ);
+    KeReleaseSpinLock(&Adapter->PciReleaseLock, Irql);
+}
+
+NTSTATUS
+RtwPciWritePacket(
+    _In_ PRTW_ADAPTER Adapter,
+    _In_ UCHAR Channel,
+    _In_ ULONG Length)
+{
+    PRTW_PCI_RING Ring;
+    ULONG Index, Slot, Header, Elapsed;
+    ULONGLONG WdAddress;
+    PUCHAR Wd;
+
+    for (Index = 0; Index < RTW_PCI_TX_RINGS; Index++)
+    {
+        if (RtwPciTxChannels[Index].Dma == Channel)
+            break;
+    }
+    if (Index == RTW_PCI_TX_RINGS)
+        return STATUS_INVALID_PARAMETER;
+
+    Ring = &Adapter->PciTx[Index];
+    if (!Ring->Buffers)
+        return STATUS_DEVICE_NOT_READY;
+
+    if (Index == RTW_PCI_CH12_RING)
+    {
+        if (Length > Ring->BufferSize)
+            return STATUS_INVALID_PARAMETER;
+        RtlCopyMemory(Ring->Buffers, Adapter->TxBuffer, Length);
+        return RtwPciKick(Adapter, Index, (USHORT)Length, (ULONGLONG)Ring->BuffersPa.QuadPart);
+    }
+
+    Header = RTW_WD_BODY_LENGTH + ((RtwLe32(Adapter->TxBuffer) & RTW_BIT(22)) ? RTW_WD_BODY_LENGTH : 0);
+    if (Length <= Header || Length - Header > RTW_PCI_TX_SLOT_SIZE - RTW_PCI_TX_WD_SPACE)
+        return STATUS_INVALID_PARAMETER;
+
+    Slot = Ring->Wp;
+    for (Elapsed = 0; Ring->Busy & (1UL << Slot); Elapsed += 10)
+    {
+        if (Adapter->IoError || Elapsed >= RTW_PCI_TX_POLL_US)
+        {
+            DPRINT1("RTW8852BE: no release for channel %u slot %lu, busy %08lx\n", Channel, Slot, Ring->Busy);
+            return STATUS_DEVICE_BUSY;
+        }
+        RtwPciServiceReleases(Adapter);
+        KeStallExecutionProcessor(10);
+    }
+
+    Wd = Ring->Buffers + Slot * RTW_PCI_TX_SLOT_SIZE;
+    WdAddress = (ULONGLONG)Ring->BuffersPa.QuadPart + Slot * RTW_PCI_TX_SLOT_SIZE;
+    RtlCopyMemory(Wd, Adapter->TxBuffer, Header);
+    RtwPutLe32(Wd, (RtwLe32(Wd) & ~RTW_BIT(10)) | RTW_BIT(7));
+    RtlZeroMemory(Wd + Header, RTW_PCI_WP_INFO_LENGTH);
+    Wd[Header] = (UCHAR)Slot;
+    Wd[Header + 1] = (UCHAR)((Slot | RTW_PCI_TXWP_VALID) >> 8);
+    RtwPciPutAddrInfo(Wd + Header + RTW_PCI_WP_INFO_LENGTH, (USHORT)(Length - Header),
+                      WdAddress + RTW_PCI_TX_WD_SPACE);
+    RtlCopyMemory(Wd + RTW_PCI_TX_WD_SPACE, Adapter->TxBuffer + Header, Length - Header);
+
+    InterlockedOr((volatile LONG *)&Ring->Busy, (LONG)(1UL << Slot));
+    return RtwPciKick(Adapter, Index,
+                      (USHORT)(Header + RTW_PCI_WP_INFO_LENGTH + RTW_PCI_ADDR_INFO_LENGTH), WdAddress);
+}
+
+NTSTATUS
+RtwPciPostInit(
+    _In_ PRTW_ADAPTER Adapter)
+{
+    RtwWrite32Set(Adapter, R_AX_TX_ADDRESS_INFO_MODE_SETTING, B_AX_HOST_ADDR_INFO_8B_SEL);
+    RtwWrite32Clear(Adapter, R_AX_PKTIN_SETTING, B_AX_WD_ADDR_INFO_LENGTH);
+    RtwWrite32Clear(Adapter, R_AX_PCIE_DMA_STOP1, B_AX_TX_STOP1_MASK_V1);
+    RtwWrite32Clear(Adapter, R_AX_PCIE_DMA_STOP1, B_AX_STOP_WPDMA | B_AX_STOP_PCIEIO);
+    return STATUS_SUCCESS;
+}
+
+static const USHORT RtwPciErrorRegisters[] =
+{
+    0x8524, 0x8808, 0x880C, 0x8804, 0x9A24, 0x8C3C, 0x903C, 0x9434, 0x9F1C, 0x9BF0, 0x9CF0, 0xC164, 0x8114,
+    0x8424, 0x960C, 0x10B4,
+};
+
+static
+VOID
+RtwPciDumpErrors(
+    _In_ PRTW_ADAPTER Adapter)
+{
+    ULONG i;
+
+    for (i = 0; i < RTL_NUMBER_OF(RtwPciErrorRegisters); i++)
+        DPRINT1("RTW8852BE: error register %04x = %08lx\n",
+                RtwPciErrorRegisters[i], RtwRead32(Adapter, RtwPciErrorRegisters[i]));
+}
+
+static
+VOID
+RtwPciServiceRxRing(
+    _In_ PRTW_ADAPTER Adapter,
+    _In_ ULONG Index)
+{
+    const RTW_PCI_RX_CHANNEL *Rx = &RtwPciRxChannels[Index];
+    PRTW_PCI_RING Ring = &Adapter->PciRx[Index];
+    ULONG HwIndex, Count, Info, Size;
+    PUCHAR Buffer;
+
+    HwIndex = (RtwRead32(Adapter, Rx->Idx) & B_AX_TXBD_HW_IDX_MASK) >> 16;
+    if (Adapter->IoError || HwIndex >= Ring->Length)
+        return;
+
+    Count = (HwIndex + Ring->Length - Ring->Wp) % Ring->Length;
+    KeMemoryBarrier();
+    while (Count--)
+    {
+        Buffer = Ring->Buffers + (ULONG)Ring->Wp * Ring->BufferSize;
+        Info = RtwLe32(Buffer);
+        Size = Info & RTW_PCI_RXBD_WRITE_SIZE_MASK;
+
+        if (Index == RTW_PCI_RXQ && (Info & RTW_PCI_RXBD_FS) && (Info & RTW_PCI_RXBD_LS) &&
+            Size <= RTW_PCI_RX_BUFFER_SIZE - RTW_PCI_RXBD_INFO_LENGTH)
+        {
+            RtwProcessRxBuffer(Adapter, Buffer + RTW_PCI_RXBD_INFO_LENGTH, Size);
+        }
+        else if (Index == RTW_PCI_RXQ)
+        {
+            DPRINT1("RTW8852BE: dropped RX buffer, info 0x%08lx\n", Info);
+        }
+        else if ((Info & RTW_PCI_RXBD_FS) && (Info & RTW_PCI_RXBD_LS) &&
+                 Size <= RTW_PCI_RX_BUFFER_SIZE - RTW_PCI_RXBD_INFO_LENGTH)
+        {
+            RtwPciProcessReleases(Adapter, Buffer + RTW_PCI_RXBD_INFO_LENGTH, Size);
+        }
+
+        Ring->Wp = (USHORT)((Ring->Wp + 1) % Ring->Length);
+        RtwWrite16(Adapter, Rx->Idx, Ring->Wp);
+    }
+}
+
+static
+VOID
+RtwPciMaskInterrupts(
+    _In_ PRTW_ADAPTER Adapter,
+    _In_ BOOLEAN Enable)
+{
+    RtwWrite32(Adapter, R_AX_HIMR0, Enable ? B_AX_HALT_C2H_INT_EN : 0);
+    RtwWrite32(Adapter, R_AX_PCIE_HIMR00, Enable ? B_AX_PCIE_HIMR00_DEFAULT : 0);
+    RtwWrite32(Adapter, R_AX_PCIE_HIMR10, Enable ? B_AX_HC10ISR_IND_INT_EN : 0);
+}
+
+static
+BOOLEAN
+NTAPI
+RtwPciInterrupt(
+    _In_ NDIS_HANDLE MiniportInterruptContext,
+    _Out_ PBOOLEAN QueueDefaultInterruptDpc,
+    _Out_ PULONG TargetProcessors)
+{
+    PRTW_ADAPTER Adapter = MiniportInterruptContext;
+
+    *QueueDefaultInterruptDpc = FALSE;
+    *TargetProcessors = 0;
+
+    if (!(RtwRead32(Adapter, R_AX_PCIE_HISR00) & RtwRead32(Adapter, R_AX_PCIE_HIMR00)) &&
+        !(RtwRead32(Adapter, R_AX_PCIE_HISR10) & RtwRead32(Adapter, R_AX_PCIE_HIMR10)) &&
+        !(RtwRead32(Adapter, R_AX_HISR0) & RtwRead32(Adapter, R_AX_HIMR0)))
+    {
+        return FALSE;
+    }
+
+    RtwPciMaskInterrupts(Adapter, FALSE);
+    *QueueDefaultInterruptDpc = TRUE;
+    return TRUE;
+}
+
+static
+VOID
+NTAPI
+RtwPciInterruptDpc(
+    _In_ NDIS_HANDLE MiniportInterruptContext,
+    _In_ PVOID MiniportDpcContext,
+    _In_ PVOID ReceiveThrottleParameters,
+    _In_ PVOID NdisReserved2)
+{
+    PRTW_ADAPTER Adapter = MiniportInterruptContext;
+
+    UNREFERENCED_PARAMETER(MiniportDpcContext);
+    UNREFERENCED_PARAMETER(ReceiveThrottleParameters);
+    UNREFERENCED_PARAMETER(NdisReserved2);
+
+    KeSetEvent(&Adapter->WorkerEvent, IO_NO_INCREMENT, FALSE);
+}
+
+static
+VOID
+NTAPI
+RtwPciDisableInterrupt(
+    _In_ NDIS_HANDLE MiniportInterruptContext)
+{
+    RtwPciMaskInterrupts(MiniportInterruptContext, FALSE);
+}
+
+static
+VOID
+NTAPI
+RtwPciEnableInterrupt(
+    _In_ NDIS_HANDLE MiniportInterruptContext)
+{
+    RtwPciMaskInterrupts(MiniportInterruptContext, TRUE);
+}
+
+static
+BOOLEAN
+NTAPI
+RtwPciMessageInterrupt(
+    _In_ NDIS_HANDLE MiniportInterruptContext,
+    _In_ ULONG MessageId,
+    _Out_ PBOOLEAN QueueDefaultInterruptDpc,
+    _Out_ PULONG TargetProcessors)
+{
+    UNREFERENCED_PARAMETER(MessageId);
+
+    RtwPciMaskInterrupts(MiniportInterruptContext, FALSE);
+    *QueueDefaultInterruptDpc = TRUE;
+    *TargetProcessors = 0;
+    return TRUE;
+}
+
+static
+VOID
+NTAPI
+RtwPciMessageInterruptDpc(
+    _In_ NDIS_HANDLE MiniportInterruptContext,
+    _In_ ULONG MessageId,
+    _In_ PVOID MiniportDpcContext,
+    _In_ PVOID ReceiveThrottleParameters,
+    _In_ PVOID NdisReserved2)
+{
+    UNREFERENCED_PARAMETER(MessageId);
+
+    RtwPciInterruptDpc(MiniportInterruptContext, MiniportDpcContext, ReceiveThrottleParameters, NdisReserved2);
+}
+
+static
+VOID
+NTAPI
+RtwPciDisableMessageInterrupt(
+    _In_ NDIS_HANDLE MiniportInterruptContext,
+    _In_ ULONG MessageId)
+{
+    UNREFERENCED_PARAMETER(MessageId);
+
+    RtwPciMaskInterrupts(MiniportInterruptContext, FALSE);
+}
+
+static
+VOID
+NTAPI
+RtwPciEnableMessageInterrupt(
+    _In_ NDIS_HANDLE MiniportInterruptContext,
+    _In_ ULONG MessageId)
+{
+    UNREFERENCED_PARAMETER(MessageId);
+
+    RtwPciMaskInterrupts(MiniportInterruptContext, TRUE);
+}
+
+static
+BOOLEAN
+RtwPciHasMessageInterrupt(
+    _In_ PRTW_ADAPTER Adapter)
+{
+    PCM_PARTIAL_RESOURCE_DESCRIPTOR Descriptor;
+    ULONG i;
+
+    for (i = 0; Adapter->AllocatedResources && i < Adapter->AllocatedResources->Count; i++)
+    {
+        Descriptor = &Adapter->AllocatedResources->PartialDescriptors[i];
+        if (Descriptor->Type == CmResourceTypeInterrupt && (Descriptor->Flags & CM_RESOURCE_INTERRUPT_MESSAGE))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static
+VOID
+RtwPciRegisterInterrupt(
+    _In_ PRTW_ADAPTER Adapter)
+{
+    NDIS_MINIPORT_INTERRUPT_CHARACTERISTICS Interrupt;
+    NDIS_STATUS Status;
+
+    RtlZeroMemory(&Interrupt, sizeof(Interrupt));
+    Interrupt.Header.Type = NDIS_OBJECT_TYPE_MINIPORT_INTERRUPT;
+    Interrupt.Header.Revision = NDIS_MINIPORT_INTERRUPT_REVISION_1;
+    Interrupt.Header.Size = sizeof(Interrupt);
+    Interrupt.InterruptHandler = RtwPciInterrupt;
+    Interrupt.InterruptDpcHandler = RtwPciInterruptDpc;
+    Interrupt.DisableInterruptHandler = RtwPciDisableInterrupt;
+    Interrupt.EnableInterruptHandler = RtwPciEnableInterrupt;
+    if (RtwPciHasMessageInterrupt(Adapter))
+    {
+        Interrupt.MsiSupported = TRUE;
+        Interrupt.MsiSyncWithAllMessages = TRUE;
+        Interrupt.MessageInterruptHandler = RtwPciMessageInterrupt;
+        Interrupt.MessageInterruptDpcHandler = RtwPciMessageInterruptDpc;
+        Interrupt.DisableMessageInterruptHandler = RtwPciDisableMessageInterrupt;
+        Interrupt.EnableMessageInterruptHandler = RtwPciEnableMessageInterrupt;
+    }
+
+    Status = NdisMRegisterInterruptEx(Adapter->MiniportAdapterHandle, Adapter, &Interrupt, &Adapter->InterruptHandle);
+    if (Status != NDIS_STATUS_SUCCESS)
+    {
+        DPRINT1("RTW8852BE: interrupt registration failed 0x%08lx, polling\n", Status);
+        Adapter->InterruptHandle = NULL;
+        return;
+    }
+
+    DPRINT1("RTW8852BE: %s interrupt registered\n", Interrupt.MsiSupported ? "message" : "line");
+}
+
+static
+VOID
+NTAPI
+RtwPciWorkerThread(
+    _In_ PVOID Context)
+{
+    PRTW_ADAPTER Adapter = Context;
+    LARGE_INTEGER Timeout;
+    ULONG General;
+
+    Timeout.QuadPart = -10LL * 1000 * 20;
+    while (!Adapter->WorkerStop)
+    {
+        KeWaitForSingleObject(&Adapter->WorkerEvent, Executive, KernelMode, FALSE, &Timeout);
+        if (Adapter->WorkerStop)
+            break;
+
+        General = RtwRead32(Adapter, R_AX_HISR0);
+        RtwWrite32(Adapter, R_AX_HISR0, General);
+        RtwWrite32(Adapter, R_AX_PCIE_HISR00, RtwRead32(Adapter, R_AX_PCIE_HISR00));
+        RtwWrite32(Adapter, R_AX_PCIE_HISR10, RtwRead32(Adapter, R_AX_PCIE_HISR10));
+        if (General & B_AX_HALT_C2H_INT_EN)
+        {
+            DPRINT1("RTW8852BE: firmware halt C2H 0x%08lx\n", RtwRead32(Adapter, R_AX_HALT_C2H));
+            RtwPciDumpErrors(Adapter);
+        }
+
+        RtwPciServiceRxRing(Adapter, RTW_PCI_RXQ);
+        RtwPciServiceReleases(Adapter);
+        RtwTxPump(Adapter);
+
+        if (Adapter->InterruptHandle)
+            RtwPciMaskInterrupts(Adapter, TRUE);
+    }
+
+    KeSetEvent(&Adapter->WorkerStopped, IO_NO_INCREMENT, FALSE);
+    PsTerminateSystemThread(STATUS_SUCCESS);
 }
 
 NTSTATUS
 RtwStartRx(
     _In_ PRTW_ADAPTER Adapter)
 {
-    UNREFERENCED_PARAMETER(Adapter);
+    HANDLE Thread;
+    NTSTATUS Status;
 
-    return STATUS_NOT_IMPLEMENTED;
+    KeInitializeEvent(&Adapter->WorkerEvent, SynchronizationEvent, FALSE);
+    KeInitializeEvent(&Adapter->WorkerStopped, NotificationEvent, FALSE);
+    Adapter->WorkerStop = FALSE;
+
+    Status = PsCreateSystemThread(&Thread, THREAD_ALL_ACCESS, NULL, NULL, NULL, RtwPciWorkerThread, Adapter);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    ObReferenceObjectByHandle(Thread, THREAD_ALL_ACCESS, NULL, KernelMode, (PVOID *)&Adapter->WorkerThread, NULL);
+    ZwClose(Thread);
+
+    RtwPciRegisterInterrupt(Adapter);
+    RtwPciMaskInterrupts(Adapter, TRUE);
+    return STATUS_SUCCESS;
 }
 
 VOID
 RtwStopRx(
     _In_ PRTW_ADAPTER Adapter)
 {
-    UNREFERENCED_PARAMETER(Adapter);
+    if (Adapter->PowerOn)
+        RtwPciMaskInterrupts(Adapter, FALSE);
+
+    if (Adapter->InterruptHandle)
+    {
+        NdisMDeregisterInterruptEx(Adapter->InterruptHandle);
+        Adapter->InterruptHandle = NULL;
+    }
+
+    if (Adapter->WorkerThread)
+    {
+        Adapter->WorkerStop = TRUE;
+        KeSetEvent(&Adapter->WorkerEvent, IO_NO_INCREMENT, FALSE);
+        KeWaitForSingleObject(&Adapter->WorkerStopped, Executive, KernelMode, FALSE, NULL);
+        ObDereferenceObject(Adapter->WorkerThread);
+        Adapter->WorkerThread = NULL;
+    }
 }

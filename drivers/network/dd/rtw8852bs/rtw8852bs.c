@@ -313,11 +313,6 @@ RtwHardwareInitialize(
         return Status;
     }
 
-#if defined(RTW_BUS_PCIE)
-    DPRINT1("RTW8852BE: firmware running; TODO: interrupts and data path\n");
-    return STATUS_NOT_IMPLEMENTED;
-#endif
-
     Status = RtwMacInit(Adapter);
     if (NT_SUCCESS(Status))
         Status = RtwStartRx(Adapter);

@@ -37,14 +37,12 @@
 #if defined(RTW_BUS_PCIE)
 #define RTW_EFUSE_MAC_OFFSET            RTW_EFUSE_PCIE_MAC_OFFSET
 #define RTW_HCI_HIMR                    R_AX_PCIE_HIMR00
-#define RTW_H2C_FULL_COND               1
 #define RtwBusOpen                      RtwPciOpen
 #define RtwBusClose                     RtwPciClose
 #define RtwBusWritePacket               RtwPciWritePacket
 #else
 #define RTW_EFUSE_MAC_OFFSET            RTW_EFUSE_SDIO_MAC_OFFSET
 #define RTW_HCI_HIMR                    R_AX_SDIO_HIMR
-#define RTW_H2C_FULL_COND               0
 #define RtwBusOpen                      RtwSdioOpen
 #define RtwBusClose                     RtwSdioClose
 #define RtwBusWritePacket               RtwSdioWritePacket
@@ -179,8 +177,14 @@ typedef enum _RTW_COMMAND
 #define RTW_PCI_TX_RINGS                7
 #define RTW_PCI_RX_RINGS                2
 #define RTW_PCI_TX_RING_LENGTH          32
-#define RTW_PCI_RX_RING_LENGTH          32
+#define RTW_PCI_RXQ_RING_LENGTH         128
+#define RTW_PCI_RPQ_RING_LENGTH         32
 #define RTW_PCI_RX_BUFFER_SIZE          (11454 + 40 + 4)
+#define RTW_PCI_RX_BUFFER_STRIDE        11520
+#define RTW_RXD_SHORT_LENGTH            16
+#define RTW_RXD_LONG_LENGTH             32
+#define RTW_PCI_TX_SLOT_SIZE            2688
+#define RTW_PCI_TX_WD_SPACE             128
 
 typedef struct _RTW_PCI_RING
 {
@@ -191,6 +195,7 @@ typedef struct _RTW_PCI_RING
     ULONG BufferSize;
     USHORT Length;
     USHORT Wp;
+    volatile ULONG Busy;
 } RTW_PCI_RING, *PRTW_PCI_RING;
 
 typedef struct _RTW_ADAPTER
@@ -207,6 +212,8 @@ typedef struct _RTW_ADAPTER
     NDIS_HANDLE DmaHandle;
     RTW_PCI_RING PciTx[RTW_PCI_TX_RINGS];
     RTW_PCI_RING PciRx[RTW_PCI_RX_RINGS];
+    KSPIN_LOCK PciReleaseLock;
+    NDIS_HANDLE InterruptHandle;
     KMUTEX IoLock;
     PUCHAR Scratch;
     PMDL ScratchMdl;
@@ -424,6 +431,16 @@ RtwPciClose(
 NTSTATUS
 RtwPciPreInit(
     _In_ PRTW_ADAPTER Adapter);
+
+NTSTATUS
+RtwPciPostInit(
+    _In_ PRTW_ADAPTER Adapter);
+
+VOID
+RtwProcessRxBuffer(
+    _In_ PRTW_ADAPTER Adapter,
+    _Inout_updates_bytes_(Length) PUCHAR Buffer,
+    _In_ ULONG Length);
 
 NTSTATUS
 RtwPciWritePacket(

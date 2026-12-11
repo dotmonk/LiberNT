@@ -446,7 +446,7 @@ RtwMacPreInit(
 
     RtwWrite32Clear(Adapter, R_AX_HCI_FC_CTRL, B_AX_HCI_FC_EN | B_AX_HCI_FC_CH12_EN);
     RtwWrite32(Adapter, R_AX_CH_PAGE_CTRL, H2cPrecost << B_AX_PREC_PAGE_CH12_SHIFT);
-    RtwWrite32Mask(Adapter, R_AX_HCI_FC_CTRL, B_AX_HCI_FC_CH12_FULL_COND_MASK, RTW_H2C_FULL_COND);
+    RtwWrite32Mask(Adapter, R_AX_HCI_FC_CTRL, B_AX_HCI_FC_CH12_FULL_COND_MASK, 0);
     RtwWrite32(Adapter, R_AX_HCI_FC_CTRL,
                (RtwRead32(Adapter, R_AX_HCI_FC_CTRL) & ~B_AX_HCI_FC_EN) | B_AX_HCI_FC_CH12_EN);
 

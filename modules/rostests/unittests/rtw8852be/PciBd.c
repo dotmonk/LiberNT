@@ -38,3 +38,37 @@ START_TEST(PciBd)
     CheckBd(24, RTW_PCI_TXBD_OPT_LS, 0xFFFFFFF000ULL, Top);
     CheckBd(0, 0, 0x1FF00000000ULL, Wide);
 }
+
+START_TEST(PciTx)
+{
+    static const UCHAR AddrInfo[] = { 0x64, 0x00, 0x81, 0x84, 0x90, 0x78, 0x56, 0x34 };
+    UCHAR Info[RTW_PCI_ADDR_INFO_LENGTH];
+    USHORT Sequence;
+    UCHAR Qsel;
+    ULONG i;
+
+    RtwPciPutAddrInfo(Info, 100, 0x1234567890ULL);
+    for (i = 0; i < RTW_PCI_ADDR_INFO_LENGTH; i++)
+        ok(Info[i] == AddrInfo[i], "address info byte %lu: got %02x, expected %02x\n", i, Info[i], AddrInfo[i]);
+
+    ok_int(RtwPciQselToRing(0x00), 0);
+    ok_int(RtwPciQselToRing(0x01), 1);
+    ok_int(RtwPciQselToRing(0x02), 2);
+    ok_int(RtwPciQselToRing(0x03), 3);
+    ok_int(RtwPciQselToRing(0x04), 0);
+    ok_int(RtwPciQselToRing(0x0F), 3);
+    ok_int(RtwPciQselToRing(0x12), 4);
+    ok_int(RtwPciQselToRing(0x11), 5);
+    ok_int(RtwPciQselToRing(0x10), RTW_PCI_RING_NONE);
+    ok_int(RtwPciQselToRing(0x13), RTW_PCI_RING_NONE);
+
+    RtwPciParseRelease(0x80051234, &Sequence, &Qsel);
+    ok_int(Sequence, 5);
+    ok_int(Qsel, 0x12);
+    RtwPciParseRelease(0x7FFF0000, &Sequence, &Qsel);
+    ok_int(Sequence, 0x7FFF);
+    ok_int(Qsel, 0);
+    RtwPciParseRelease(0x00001F00, &Sequence, &Qsel);
+    ok_int(Sequence, 0);
+    ok_int(Qsel, 0x1F);
+}

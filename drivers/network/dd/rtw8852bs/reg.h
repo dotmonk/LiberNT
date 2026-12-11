@@ -75,6 +75,11 @@
 #define R_AX_SPS_ANA_ON_CTRL2               0x0228
 #define RTL8852B_DEFAULT_SPS_ANA            0x4F42
 #define R_AX_PCIE_HIMR00                    0x10B0
+#define R_AX_PCIE_HISR00                    0x10B4
+#define B_AX_PCIE_HIMR00_DEFAULT            0x011E0007
+#define R_AX_PCIE_HIMR10                    0x13B0
+#define R_AX_PCIE_HISR10                    0x13B4
+#define B_AX_HC10ISR_IND_INT_EN             RTW_BIT(28)
 #define B_AX_LTE_MUX_CTRL_PATH              RTW_BIT(26)
 #define R_AX_HCI_OPT_CTRL                   0x0074
 #define B_AX_SDIO_DATA_PAD_SMT              RTW_BIT(19)
@@ -300,6 +305,7 @@
 #define R_AX_WP_PAGE_INFO1                  0x8AA8
 #define B_AX_GRP                            RTW_BIT(31)
 #define B_AX_HCI_FC_MODE_MASK               6
+#define B_AX_HCI_FC_WD_FULL_COND_MASK       0x00000030
 #define R_AX_SS_CTRL                        0x9E10
 #define B_AX_SS_EN                          RTW_BIT(0)
 #define B_AX_SS_INIT_DONE_1                 RTW_BIT(31)
@@ -481,7 +487,9 @@
 #define B_AX_RXAGG_TIMEOUT_TH_SHIFT         8
 #define B_AX_PLE_BURST_READ                 RTW_BIT(24)
 #define RTW_RX_FULL_MODE                    0x003F
+#define RTW_HCIFC_POH                       0
 #define RTW_HCIFC_SDIO                      2
+#define RTW_RPR_MODE_POH                    0
 #define RTW_RPR_MODE_STF                    1
 #define B_AX_MAX_PG_MASK                    0x1FFF0000UL
 #define B_AX_PUBPG_G1_MASK                  0x1FFF0000UL

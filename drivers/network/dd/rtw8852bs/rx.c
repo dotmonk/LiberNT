@@ -12,8 +12,6 @@
 #define NDEBUG
 #include <debug.h>
 
-#define RTW_RXD_SHORT_LENGTH            16
-#define RTW_RXD_LONG_LENGTH             32
 #define RTW_PPDU_MAX_USERS              4
 #define RTW_PPDU_RX_CNT_SIZE            96
 #define RTW_RX_AGG_ALIGNMENT            8
@@ -76,7 +74,6 @@ RtwSendH2c(
     return Status;
 }
 
-#if !defined(RTW_BUS_PCIE)
 static
 VOID
 RtwHandleC2h(
@@ -240,7 +237,6 @@ RtwHandlePpduStatus(
     RtwMlmeUpdateRssi(Adapter, Adapter->RxPpduTransmitter[PpduCount], (LONG)(Raw >> 1) - 110);
 }
 
-static
 VOID
 RtwProcessRxBuffer(
     _In_ PRTW_ADAPTER Adapter,
@@ -286,6 +282,7 @@ RtwProcessRxBuffer(
     }
 }
 
+#if !defined(RTW_BUS_PCIE)
 static
 NTSTATUS
 RtwReadRxFifo(
