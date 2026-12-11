@@ -5,6 +5,7 @@
  */
 
 #include "usbxhci.h"
+#include "xhci_interval.h"
 #if defined(_M_ARM64)
 #include <libernt/arm64/sysreg.h>
 #endif
@@ -6146,6 +6147,11 @@ XHCI_CalculateEndpointInterval(
                 Interval++;
             }
         }
+    }
+    else if (EndpointType == XHCI_ENDPOINT_TYPE_INTERRUPT_OUT ||
+             EndpointType == XHCI_ENDPOINT_TYPE_INTERRUPT_IN)
+    {
+        Interval = XhciFullSpeedInterruptInterval(RawInterval ? RawInterval : Period);
     }
     else
     {

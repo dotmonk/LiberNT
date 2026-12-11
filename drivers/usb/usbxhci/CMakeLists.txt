@@ -1,6 +1,7 @@
 list(APPEND SOURCE
     usbxhci.c
     usbxhci.h
+    xhci_interval.h
     tt.c)
 
 add_library(usbxhci MODULE
