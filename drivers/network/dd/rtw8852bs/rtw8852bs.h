@@ -32,6 +32,21 @@
 #define RTW_EFUSE_LOGICAL_SIZE          2048
 #define RTW_EFUSE_SEC_CTRL_SIZE         4
 #define RTW_EFUSE_SDIO_MAC_OFFSET       0x41A
+#define RTW_EFUSE_PCIE_MAC_OFFSET       0x400
+
+#if defined(RTW_BUS_PCIE)
+#define RTW_EFUSE_MAC_OFFSET            RTW_EFUSE_PCIE_MAC_OFFSET
+#define RTW_HCI_HIMR                    R_AX_PCIE_HIMR00
+#define RtwBusOpen                      RtwPciOpen
+#define RtwBusClose                     RtwPciClose
+#define RtwBusWritePacket               RtwPciWritePacket
+#else
+#define RTW_EFUSE_MAC_OFFSET            RTW_EFUSE_SDIO_MAC_OFFSET
+#define RTW_HCI_HIMR                    R_AX_SDIO_HIMR
+#define RtwBusOpen                      RtwSdioOpen
+#define RtwBusClose                     RtwSdioClose
+#define RtwBusWritePacket               RtwSdioWritePacket
+#endif
 #define RTW_EFUSE_PWR_K_OFFSET          0x5E9
 #define RTW_EFUSE_PWR_K_VALUE           0xAA
 #define RTW_EFUSE_SECURE_OFFSET         0x5EC
@@ -167,6 +182,9 @@ typedef struct _RTW_ADAPTER
 
     SDBUS_INTERFACE_STANDARD SdBus;
     BOOLEAN SdBusOpened;
+    PNDIS_RESOURCE_LIST AllocatedResources;
+    PUCHAR Registers;
+    ULONG RegistersLength;
     KMUTEX IoLock;
     PUCHAR Scratch;
     PMDL ScratchMdl;
@@ -372,6 +390,20 @@ RtwSdioOpen(
 VOID
 RtwSdioClose(
     _In_ PRTW_ADAPTER Adapter);
+
+NTSTATUS
+RtwPciOpen(
+    _In_ PRTW_ADAPTER Adapter);
+
+VOID
+RtwPciClose(
+    _In_ PRTW_ADAPTER Adapter);
+
+NTSTATUS
+RtwPciWritePacket(
+    _In_ PRTW_ADAPTER Adapter,
+    _In_ UCHAR Channel,
+    _In_ ULONG Length);
 
 UCHAR
 RtwRead8(

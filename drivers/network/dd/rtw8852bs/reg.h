@@ -69,6 +69,12 @@
 #define B_AX_BOOT_MODE                      RTW_BIT(19)
 
 #define R_AX_SYS_SDIO_CTRL                  0x0070
+#define B_AX_PCIE_CALIB_EN_V1               RTW_BIT(12)
+#define R_AX_HCI_LDO_CTRL                   0x007A
+#define B_AX_R_AX_VADJ_MASK                 0x0000000F
+#define R_AX_SPS_ANA_ON_CTRL2               0x0228
+#define RTL8852B_DEFAULT_SPS_ANA            0x4F42
+#define R_AX_PCIE_HIMR00                    0x10B0
 #define B_AX_LTE_MUX_CTRL_PATH              RTW_BIT(26)
 #define R_AX_HCI_OPT_CTRL                   0x0074
 #define B_AX_SDIO_DATA_PAD_SMT              RTW_BIT(19)
@@ -79,6 +85,7 @@
 #define B_AX_PLATFORM_EN                    RTW_BIT(0)
 
 #define R_AX_WLLPS_CTRL                     0x0090
+#define SW_LPS_OPTION                       0x0001A0B2
 #define B_AX_DIS_WLBT_LPSEN_LOPC            RTW_BIT(1)
 
 #define R_AX_SCOREBOARD                     0x00AC

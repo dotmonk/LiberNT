@@ -144,7 +144,7 @@ RtwTxFrame(
 
     Status = RtwTxWaitPages(Adapter, Channel, RTW_WD_LENGTH + Length);
     if (NT_SUCCESS(Status))
-        Status = RtwSdioWritePacket(Adapter, Channel, RTW_WD_LENGTH + Length);
+        Status = RtwBusWritePacket(Adapter, Channel, RTW_WD_LENGTH + Length);
 
     ExReleaseFastMutex(&Adapter->TxLock);
     return Status;

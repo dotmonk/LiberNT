@@ -104,6 +104,9 @@ RtwPowerOnSequence(
     ULONG Value;
     ULONG i;
 
+#if defined(RTW_BUS_PCIE)
+    RtwWrite16(Adapter, R_AX_SPS_ANA_ON_CTRL2, RTL8852B_DEFAULT_SPS_ANA);
+#else
     RtwWrite32Clear(Adapter, R_AX_SDIO_BUS_CTRL, B_AX_HCI_SUS_REQ);
     Status = RtwPoll32(Adapter, R_AX_SDIO_BUS_CTRL, B_AX_HCI_RESUME_RDY, B_AX_HCI_RESUME_RDY, 20000);
     if (!NT_SUCCESS(Status))
@@ -111,10 +114,14 @@ RtwPowerOnSequence(
         DPRINT1("RTW8852BS: SDIO resume did not complete\n");
         return Status;
     }
+#endif
 
     RtwWrite32Clear(Adapter, R_AX_SYS_PW_CTRL, B_AX_AFSM_WLSUS_EN | B_AX_AFSM_PCIE_SUS_EN);
     RtwWrite32Set(Adapter, R_AX_SYS_PW_CTRL, B_AX_DIS_WLBT_PDNSUSEN_SOPC);
     RtwWrite32Set(Adapter, R_AX_WLLPS_CTRL, B_AX_DIS_WLBT_LPSEN_LOPC);
+#if defined(RTW_BUS_PCIE)
+    RtwWrite32Clear(Adapter, R_AX_SYS_PW_CTRL, B_AX_APDM_HPDN);
+#endif
     RtwWrite32Clear(Adapter, R_AX_SYS_PW_CTRL, B_AX_APFM_SWLPS);
 
     Status = RtwPoll32(Adapter, R_AX_SYS_PW_CTRL, B_AX_RDY_SYSPWR, B_AX_RDY_SYSPWR, 20000);
@@ -148,6 +155,9 @@ RtwPowerOnSequence(
         RtwWrite8(Adapter, R_AX_PLATFORM_ENABLE, RtwRead8(Adapter, R_AX_PLATFORM_ENABLE) & ~B_AX_PLATFORM_EN);
     }
     RtwWrite8(Adapter, R_AX_PLATFORM_ENABLE, RtwRead8(Adapter, R_AX_PLATFORM_ENABLE) | B_AX_PLATFORM_EN);
+#if defined(RTW_BUS_PCIE)
+    RtwWrite32Clear(Adapter, R_AX_SYS_SDIO_CTRL, B_AX_PCIE_CALIB_EN_V1);
+#endif
 
     RtwWrite32Set(Adapter, R_AX_SYS_ADIE_PAD_PWR_CTRL, B_AX_SYM_PADPDN_WL_PTA_1P3);
     Status = RtwWriteXtalSi(Adapter, XTAL_SI_ANAPAR_WL, 0x40, 0x40);
@@ -341,7 +351,7 @@ RtwReadEfuse(
     Adapter->SecureBoot = RtwIsSecureBoot(Adapter->SecureInfo[0], Adapter->SecureInfo[1]);
 
     RtlCopyMemory(Adapter->PermanentAddress,
-                  Adapter->LogicalEfuse + RTW_EFUSE_SDIO_MAC_OFFSET,
+                  Adapter->LogicalEfuse + RTW_EFUSE_MAC_OFFSET,
                   RTW_ADDRESS_LENGTH);
     RtlCopyMemory(Adapter->CurrentAddress, Adapter->PermanentAddress, RTW_ADDRESS_LENGTH);
     Adapter->PowerCalibrated = Adapter->PhyCap[RTW_EFUSE_PWR_K_OFFSET - RTW_EFUSE_PHYCAP_OFFSET] == RTW_EFUSE_PWR_K_VALUE;
@@ -440,10 +450,12 @@ RtwMacPreInit(
     RtwWrite32(Adapter, R_AX_HCI_FC_CTRL,
                (RtwRead32(Adapter, R_AX_HCI_FC_CTRL) & ~B_AX_HCI_FC_EN) | B_AX_HCI_FC_CH12_EN);
 
+#if !defined(RTW_BUS_PCIE)
     RtwWrite32Set(Adapter, R_AX_HCI_OPT_CTRL, B_AX_SDIO_DATA_PAD_SMT);
     RtwWrite32(Adapter, R_AX_SDIO_TX_CTRL,
                (RtwRead32(Adapter, R_AX_SDIO_TX_CTRL) & ~B_AX_CMD53_TX_FORMAT) | B_AX_RXINT_READ_MASK_DIS);
     RtwWrite16(Adapter, R_AX_SDIO_BUS_CTRL, RtwRead16(Adapter, R_AX_SDIO_BUS_CTRL) | (USHORT)B_AX_EN_RPT_TXCRC);
+#endif
 
     return STATUS_SUCCESS;
 }
@@ -467,8 +479,8 @@ RtwPowerOn(
         RtwWrite32Clear(Adapter, R_AX_RSV_CTRL, B_AX_R_DIS_PRST);
     }
 
-    Himr = RtwRead32(Adapter, R_AX_SDIO_HIMR);
-    RtwWrite32(Adapter, R_AX_SDIO_HIMR, 0);
+    Himr = RtwRead32(Adapter, RTW_HCI_HIMR);
+    RtwWrite32(Adapter, RTW_HCI_HIMR, 0);
 
     RtwWrite32Clear(Adapter, R_AX_AFE_CTRL1, B_AX_CMAC_CLK_SEL);
     for (Poll = 0; Poll < 2000; Poll++)
@@ -482,27 +494,27 @@ RtwPowerOn(
     if (State == MAC_AX_MAC_ON)
     {
         DPRINT1("RTW8852BS: MAC already on, resetting power\n");
-        RtwWrite32(Adapter, R_AX_SDIO_HIMR, Himr);
+        RtwWrite32(Adapter, RTW_HCI_HIMR, Himr);
         RtwPowerOff(Adapter);
-        RtwWrite32(Adapter, R_AX_SDIO_HIMR, 0);
+        RtwWrite32(Adapter, RTW_HCI_HIMR, 0);
     }
     else if (State == MAC_AX_MAC_LPS)
     {
         DPRINT1("RTW8852BS: MAC stuck in low power state\n");
-        RtwWrite32(Adapter, R_AX_SDIO_HIMR, Himr);
+        RtwWrite32(Adapter, RTW_HCI_HIMR, Himr);
         return STATUS_DEVICE_NOT_READY;
     }
 
     Status = RtwPowerOnSequence(Adapter);
     if (!NT_SUCCESS(Status))
     {
-        RtwWrite32(Adapter, R_AX_SDIO_HIMR, Himr);
+        RtwWrite32(Adapter, RTW_HCI_HIMR, Himr);
         return Status;
     }
 
     Adapter->PowerOn = TRUE;
     RtwWrite8(Adapter, R_AX_SCOREBOARD + 3, MAC_AX_NOTIFY_TP_MAJOR);
-    RtwWrite32(Adapter, R_AX_SDIO_HIMR, Himr);
+    RtwWrite32(Adapter, RTW_HCI_HIMR, Himr);
     return STATUS_SUCCESS;
 }
 
@@ -556,12 +568,19 @@ RtwPowerOff(
         return;
     }
 
+#if defined(RTW_BUS_PCIE)
+    RtwWrite32(Adapter, R_AX_WLLPS_CTRL, SW_LPS_OPTION);
+    RtwWrite32Set(Adapter, R_AX_SYS_SWR_CTRL1, B_AX_SYM_CTRL_SPS_PWMFREQ);
+    RtwWrite32Mask(Adapter, R_AX_SPS_DIG_ON_CTRL0, B_AX_REG_ZCDC_H_MASK, 0x3);
+    RtwWrite32Set(Adapter, R_AX_SYS_PW_CTRL, B_AX_APFM_SWLPS);
+#else
     RtwWrite32Clear(Adapter, R_AX_SYS_PW_CTRL, B_AX_SOP_EDSWR | B_AX_SOP_EASWR);
     RtwWrite32Set(Adapter, R_AX_SYS_SWR_CTRL1, B_AX_SYM_CTRL_SPS_PWMFREQ);
     RtwWrite32Mask(Adapter, R_AX_SPS_DIG_ON_CTRL0, B_AX_REG_ZCDC_H_MASK, 0x3);
     RtwWrite32(Adapter, R_AX_SYS_PW_CTRL,
                (RtwRead32(Adapter, R_AX_SYS_PW_CTRL) | B_AX_AFSM_WLSUS_EN) & ~B_AX_AFSM_PCIE_SUS_EN);
     RtwWrite32Set(Adapter, R_AX_SDIO_BUS_CTRL, B_AX_HCI_SUS_REQ);
+#endif
     RtwWrite8(Adapter, R_AX_SCOREBOARD + 3, MAC_AX_NOTIFY_PWR_MAJOR);
 }
 

@@ -175,12 +175,10 @@ RtwFlushTxQueue(
 
 static
 NDIS_STATUS
-RtwSetAttributes(
+RtwSetRegistrationAttributes(
     _In_ PRTW_ADAPTER Adapter)
 {
     NDIS_MINIPORT_ADAPTER_REGISTRATION_ATTRIBUTES Registration;
-    NDIS_MINIPORT_ADAPTER_GENERAL_ATTRIBUTES General;
-    NDIS_STATUS Status;
 
     RtlZeroMemory(&Registration, sizeof(Registration));
     Registration.Header.Type = NDIS_OBJECT_TYPE_MINIPORT_ADAPTER_REGISTRATION_ATTRIBUTES;
@@ -189,12 +187,30 @@ RtwSetAttributes(
     Registration.MiniportAdapterContext = Adapter;
     Registration.AttributeFlags = NDIS_MINIPORT_ATTRIBUTES_NO_HALT_ON_SUSPEND |
                                   NDIS_MINIPORT_ATTRIBUTES_SURPRISE_REMOVE_OK;
+#if defined(RTW_BUS_PCIE)
+    Registration.AttributeFlags |= NDIS_MINIPORT_ATTRIBUTES_HARDWARE_DEVICE;
+    Registration.InterfaceType = NdisInterfacePci;
+#else
     Registration.InterfaceType = NdisInterfaceInternal;
+#endif
 
-    Status = NdisMSetMiniportAttributes(Adapter->MiniportAdapterHandle,
-                                        (PNDIS_MINIPORT_ADAPTER_ATTRIBUTES)&Registration);
+    return NdisMSetMiniportAttributes(Adapter->MiniportAdapterHandle,
+                                      (PNDIS_MINIPORT_ADAPTER_ATTRIBUTES)&Registration);
+}
+
+static
+NDIS_STATUS
+RtwSetAttributes(
+    _In_ PRTW_ADAPTER Adapter)
+{
+    NDIS_MINIPORT_ADAPTER_GENERAL_ATTRIBUTES General;
+#if !defined(RTW_BUS_PCIE)
+    NDIS_STATUS Status;
+
+    Status = RtwSetRegistrationAttributes(Adapter);
     if (Status != NDIS_STATUS_SUCCESS)
         return Status;
+#endif
 
     RtlZeroMemory(&General, sizeof(General));
     General.Header.Type = NDIS_OBJECT_TYPE_MINIPORT_ADAPTER_GENERAL_ATTRIBUTES;
@@ -253,7 +269,7 @@ RtwReleaseAdapter(
     RtwFlushTxQueue(Adapter, NDIS_STATUS_FAILURE);
     if (Adapter->PowerOn)
         RtwPowerOff(Adapter);
-    RtwSdioClose(Adapter);
+    RtwBusClose(Adapter);
 
     if (Adapter->RxNblPool)
         NdisFreeNetBufferListPool(Adapter->RxNblPool);
@@ -274,10 +290,10 @@ RtwHardwareInitialize(
 {
     NTSTATUS Status;
 
-    Status = RtwSdioOpen(Adapter);
+    Status = RtwBusOpen(Adapter);
     if (!NT_SUCCESS(Status))
     {
-        DPRINT1("RTW8852BS: SDIO setup failed 0x%08lx\n", Status);
+        DPRINT1("RTW8852BS: bus setup failed 0x%08lx\n", Status);
         return Status;
     }
 
@@ -287,6 +303,11 @@ RtwHardwareInitialize(
         DPRINT1("RTW8852BS: hardware probe failed 0x%08lx\n", Status);
         return Status;
     }
+
+#if defined(RTW_BUS_PCIE)
+    DPRINT1("RTW8852BE: probe done; TODO: DMA rings, firmware download and data path\n");
+    return STATUS_NOT_IMPLEMENTED;
+#endif
 
     Status = RtwLoadFirmware(Adapter);
     if (NT_SUCCESS(Status))
@@ -335,7 +356,6 @@ RtwMiniportInitializeEx(
     NTSTATUS NtStatus;
 
     UNREFERENCED_PARAMETER(MiniportDriverContext);
-    UNREFERENCED_PARAMETER(InitParameters);
 
     Adapter = RtwAllocate(sizeof(*Adapter));
     if (!Adapter)
@@ -372,6 +392,13 @@ RtwMiniportInitializeEx(
         Status = NDIS_STATUS_ADAPTER_NOT_FOUND;
         goto Fail;
     }
+
+    Adapter->AllocatedResources = InitParameters->AllocatedResources;
+#if defined(RTW_BUS_PCIE)
+    Status = RtwSetRegistrationAttributes(Adapter);
+    if (Status != NDIS_STATUS_SUCCESS)
+        goto Fail;
+#endif
 
     NtStatus = RtwHardwareInitialize(Adapter);
     if (!NT_SUCCESS(NtStatus))

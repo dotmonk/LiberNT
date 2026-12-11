@@ -330,7 +330,11 @@ RtwOidQuery(
 
         case OID_GEN_VENDOR_DESCRIPTION:
         {
+#if defined(RTW_BUS_PCIE)
+            static const CHAR Description[] = "Realtek RTL8852BE Wireless LAN PCIe Adapter";
+#else
             static const CHAR Description[] = "Realtek RTL8852BS Wireless LAN SDIO Adapter";
+#endif
             return RtwQueryBuffer(Request, Description, sizeof(Description));
         }
 

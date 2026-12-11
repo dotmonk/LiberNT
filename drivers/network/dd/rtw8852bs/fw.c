@@ -179,7 +179,7 @@ RtwSendH2cPacket(
         KeStallExecutionProcessor(50);
     }
 
-    return RtwSdioWritePacket(Adapter, RTW_DMA_CH_H2C, Length);
+    return RtwBusWritePacket(Adapter, RTW_DMA_CH_H2C, Length);
 }
 
 static

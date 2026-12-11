@@ -71,11 +71,12 @@ RtwSendH2c(
         KeStallExecutionProcessor(50);
     }
 
-    Status = RtwSdioWritePacket(Adapter, RTW_DMA_CH_H2C, RTW_WD_BODY_LENGTH + RTW_H2C_HEADER_LENGTH + Length);
+    Status = RtwBusWritePacket(Adapter, RTW_DMA_CH_H2C, RTW_WD_BODY_LENGTH + RTW_H2C_HEADER_LENGTH + Length);
     ExReleaseFastMutex(&Adapter->TxLock);
     return Status;
 }
 
+#if !defined(RTW_BUS_PCIE)
 static
 VOID
 RtwHandleC2h(
@@ -489,3 +490,4 @@ RtwStopRx(
     RtwFree(Adapter->RxBuffer);
     Adapter->RxBuffer = NULL;
 }
+#endif
