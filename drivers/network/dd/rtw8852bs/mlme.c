@@ -7,6 +7,7 @@
 
 #include "rtw8852bs.h"
 #include "htie.h"
+#include "ba.h"
 #include <rsna_ccmp.h>
 
 #define NDEBUG
@@ -473,6 +474,148 @@ RtwMlmeUpdateRssi(
     NdisReleaseSpinLock(&Adapter->Lock);
 }
 
+static
+NTSTATUS
+RtwSendBaCam(
+    _In_ PRTW_ADAPTER Adapter,
+    _In_ BOOLEAN Valid,
+    _In_ UCHAR EntryIdx,
+    _In_ UCHAR Tid,
+    _In_ USHORT BufSize,
+    _In_ USHORT Ssn)
+{
+    UCHAR Data[RTW_H2C_BA_CAM_LENGTH];
+
+    RtwPutBaCamH2c(Data, Valid, EntryIdx, 0, Tid, BufSize, Ssn);
+    return RtwSendH2c(Adapter, RTW_H2C_CAT_MAC, RTW_H2C_CL_BA_CAM, RTW_H2C_FUNC_MAC_BA_CAM,
+                      TRUE, Data, sizeof(Data));
+}
+
+static
+UCHAR
+RtwAcquireBaCam(
+    _In_ PRTW_ADAPTER Adapter,
+    _In_ UCHAR Tid)
+{
+    UCHAR i;
+
+    for (i = 0; i < RTW_BA_CAM_ENTRIES; i++)
+    {
+        if ((Adapter->BaCamMap & (1U << i)) && Adapter->BaCamTid[i] == Tid)
+            return i;
+    }
+    for (i = 0; i < RTW_BA_CAM_ENTRIES; i++)
+    {
+        if (!(Adapter->BaCamMap & (1U << i)))
+        {
+            Adapter->BaCamMap |= (UCHAR)(1U << i);
+            Adapter->BaCamTid[i] = Tid;
+            return i;
+        }
+    }
+    if (Tid == 0)
+    {
+        Adapter->BaCamTid[0] = Tid;
+        Adapter->BaCamMap |= 1;
+        return 0;
+    }
+    return RTW_BA_CAM_ENTRIES;
+}
+
+static
+BOOLEAN
+RtwReleaseBaCam(
+    _In_ PRTW_ADAPTER Adapter,
+    _In_ UCHAR Tid,
+    _Out_ PUCHAR EntryIdx)
+{
+    UCHAR i;
+
+    for (i = 0; i < RTW_BA_CAM_ENTRIES; i++)
+    {
+        if ((Adapter->BaCamMap & (1U << i)) && Adapter->BaCamTid[i] == Tid)
+        {
+            Adapter->BaCamMap &= (UCHAR)~(1U << i);
+            Adapter->BaCamTid[i] = 0;
+            *EntryIdx = i;
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+static
+VOID
+RtwHandleBlockAckAction(
+    _In_ PRTW_ADAPTER Adapter,
+    _In_reads_bytes_(Length) const UCHAR* Body,
+    _In_ ULONG Length)
+{
+    UCHAR Response[DOT11_HEADER_LENGTH + RTW_ADDBA_RESPONSE_LENGTH];
+    ULONG ResponseLength;
+    USHORT Params, Timeout, SeqCtrl, BufSize, Ssn;
+    UCHAR Tid, Entry;
+    NTSTATUS Status;
+
+    if (Length < 2)
+        return;
+
+    if (Body[1] == RTW_ADDBA_REQUEST)
+    {
+        if (Length < RTW_ADDBA_REQUEST_LENGTH)
+            return;
+
+        Params = Body[3] | ((USHORT)Body[4] << 8);
+        Timeout = Body[5] | ((USHORT)Body[6] << 8);
+        SeqCtrl = Body[7] | ((USHORT)Body[8] << 8);
+        Tid = RtwBaParamsTid(Params);
+        BufSize = RtwBaParamsBufSize(Params);
+        if (BufSize == 0 || BufSize > RTW_BA_BUFSIZE_DEFAULT)
+            BufSize = RTW_BA_BUFSIZE_DEFAULT;
+        Params = RtwBaParams(Tid, BufSize);
+        Ssn = RtwBaStartingSequence(SeqCtrl);
+
+        ResponseLength = RtwBuildHeader(Adapter, Response, DOT11_SUBTYPE_ACTION,
+                                        Adapter->ConnectedBssid, Adapter->ConnectedBssid);
+        ResponseLength += RtwAppendAddbaResponse(Response + ResponseLength, Body[2], 0, Params, Timeout);
+        RtwSendManagement(Adapter, Response, ResponseLength);
+
+        NdisAcquireSpinLock(&Adapter->Lock);
+        Entry = RtwAcquireBaCam(Adapter, Tid);
+        NdisReleaseSpinLock(&Adapter->Lock);
+        if (Entry < RTW_BA_CAM_ENTRIES)
+        {
+            Status = RtwSendBaCam(Adapter, TRUE, Entry, Tid, BufSize, Ssn);
+            DPRINT1("RTW8852BS: ADDBA tid %u buf %u ssn %u cam %u status 0x%08lx\n",
+                    Tid, BufSize, Ssn, Entry, Status);
+        }
+        else
+        {
+            DPRINT1("RTW8852BS: ADDBA tid %u accepted, BA CAM full (dynamic)\n", Tid);
+        }
+        return;
+    }
+
+    if (Body[1] == RTW_DELBA)
+    {
+        if (Length < RTW_DELBA_LENGTH)
+            return;
+        Params = Body[2] | ((USHORT)Body[3] << 8);
+        Tid = (UCHAR)((Params >> 12) & 0xF);
+        NdisAcquireSpinLock(&Adapter->Lock);
+        if (RtwReleaseBaCam(Adapter, Tid, &Entry))
+        {
+            NdisReleaseSpinLock(&Adapter->Lock);
+            RtwSendBaCam(Adapter, FALSE, Entry, Tid, 0, 0);
+            DPRINT1("RTW8852BS: DELBA tid %u cam %u\n", Tid, Entry);
+        }
+        else
+        {
+            NdisReleaseSpinLock(&Adapter->Lock);
+        }
+    }
+}
+
 VOID
 RtwMlmeReceive(
     _In_ PRTW_ADAPTER Adapter,
@@ -605,6 +748,12 @@ RtwMlmeReceive(
                     }
                     NdisReleaseSpinLock(&Adapter->Lock);
                 }
+            }
+            else if (Adapter->LinkState == RtwLinkAssociated &&
+                     RtlEqualMemory(Frame + 10, Adapter->ConnectedBssid, RTW_ADDRESS_LENGTH) &&
+                     Body[0] == RTW_ACTION_BLOCK_ACK)
+            {
+                RtwHandleBlockAckAction(Adapter, Body, Length - DOT11_HEADER_LENGTH);
             }
             break;
     }
@@ -1530,6 +1679,9 @@ RtwLeave(
     Adapter->PmfActive = FALSE;
     Adapter->SoftwareCrypto = FALSE;
     Adapter->SaQueryPending = FALSE;
+    Adapter->BaCamMap = 0;
+    Adapter->BaCamTid[0] = 0;
+    Adapter->BaCamTid[1] = 0;
     NdisReleaseSpinLock(&Adapter->Lock);
 
     RtwClearKeys(Adapter);

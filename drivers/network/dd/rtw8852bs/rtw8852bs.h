@@ -309,6 +309,8 @@ typedef struct _RTW_ADAPTER
     ULONG TxRateMask;
     BOOLEAN HtEnabled;
     ULONGLONG LinkSpeedBps;
+    UCHAR BaCamMap;
+    UCHAR BaCamTid[2];
     UCHAR TxLowestRate;
     ULONGLONG LastBeaconTime;
     KEVENT MlmeEvent;

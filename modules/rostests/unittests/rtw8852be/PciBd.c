@@ -9,6 +9,7 @@
 #include <pcibd.h>
 #include <txrts.h>
 #include <htie.h>
+#include <ba.h>
 
 static
 VOID
@@ -121,4 +122,45 @@ START_TEST(HtIe)
     ok_int(Wmm[3], 0x50);
     ok_int(Wmm[4], 0xF2);
     ok_int(Wmm[5], 0x02);
+}
+
+START_TEST(Ba)
+{
+    UCHAR Out[RTW_H2C_BA_CAM_LENGTH];
+    UCHAR Resp[RTW_ADDBA_RESPONSE_LENGTH];
+    USHORT Params;
+    ULONG Length;
+    ULONG i;
+
+    Params = RtwBaParams(5, 64);
+    ok_hex(Params, 0x1016);
+    ok_int(RtwBaParamsTid(Params), 5);
+    ok_int(RtwBaParamsBufSize(Params), 64);
+    ok_int(RtwBaStartingSequence(0x1230), 0x123);
+
+    Length = RtwAppendAddbaResponse(Resp, 0xAB, 0, Params, 0);
+    ok_int(Length, RTW_ADDBA_RESPONSE_LENGTH);
+    ok_int(Resp[0], RTW_ACTION_BLOCK_ACK);
+    ok_int(Resp[1], RTW_ADDBA_RESPONSE);
+    ok_int(Resp[2], 0xAB);
+    ok_int(Resp[3], 0);
+    ok_int(Resp[4], 0);
+    ok_int(Resp[5], (UCHAR)Params);
+    ok_int(Resp[6], (UCHAR)(Params >> 8));
+    ok_int(Resp[7], 0);
+    ok_int(Resp[8], 0);
+
+    RtwPutBaCamH2c(Out, TRUE, 0, 0, 0, 64, 0x123);
+    ok_hex(Out[0] | (Out[1] << 8) | (Out[2] << 16) | (Out[3] << 24), 0x12300003UL);
+    for (i = 4; i < RTW_H2C_BA_CAM_LENGTH; i++)
+        ok_int(Out[i], 0);
+
+    RtwPutBaCamH2c(Out, TRUE, 1, 0, 5, 64, 100);
+    ok_hex(Out[0] | (Out[1] << 8) | (Out[2] << 16) | (Out[3] << 24), 0x06400057UL);
+
+    RtwPutBaCamH2c(Out, TRUE, 0, 0, 0, 128, 0);
+    ok_hex(Out[0] | (Out[1] << 8) | (Out[2] << 16) | (Out[3] << 24), 0x00040003UL);
+
+    RtwPutBaCamH2c(Out, FALSE, 1, 0, 0, 0, 0);
+    ok_hex(Out[0] | (Out[1] << 8) | (Out[2] << 16) | (Out[3] << 24), 0x00000004UL);
 }
