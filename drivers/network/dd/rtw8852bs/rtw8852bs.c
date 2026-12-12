@@ -219,8 +219,8 @@ RtwSetAttributes(
     General.MediaType = NdisMediumNative802_11;
     General.PhysicalMediumType = NdisPhysicalMediumNative802_11;
     General.MtuSize = RTW_MTU_SIZE;
-    General.MaxXmitLinkSpeed = RTW_LINK_SPEED_BPS;
-    General.MaxRcvLinkSpeed = RTW_LINK_SPEED_BPS;
+    General.MaxXmitLinkSpeed = RTW_LINK_SPEED_HT_BPS;
+    General.MaxRcvLinkSpeed = RTW_LINK_SPEED_HT_BPS;
     General.XmitLinkSpeed = NDIS_LINK_SPEED_UNKNOWN;
     General.RcvLinkSpeed = NDIS_LINK_SPEED_UNKNOWN;
     General.MediaConnectState = MediaConnectStateDisconnected;
@@ -370,6 +370,8 @@ RtwMiniportInitializeEx(
     Adapter->AutoConfigEnabled = TRUE;
     Adapter->RtsThreshold = 2347;
     Adapter->FragmentationThreshold = 2346;
+    Adapter->HtEnabled = FALSE;
+    Adapter->LinkSpeedBps = RTW_LINK_SPEED_BPS;
     Adapter->DesiredBssType = dot11_BSS_type_infrastructure;
     Adapter->AuthAlgorithm = DOT11_AUTH_ALGO_80211_OPEN;
     Adapter->UnicastCipher = DOT11_CIPHER_ALGO_NONE;

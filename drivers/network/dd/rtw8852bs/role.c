@@ -7,6 +7,7 @@
  */
 
 #include "rtw8852bs.h"
+#include "htie.h"
 
 #define NDEBUG
 #include <debug.h>
@@ -52,6 +53,7 @@
 #define RTW_H2C_RA_W0_MODE_SHIFT        1
 #define RTW_H2C_RA_W0_MACID_SHIFT       8
 #define RTW_H2C_RA_W0_UPD_ALL           RTW_BIT(20)
+C_ASSERT(RTW_RA_MODE_HT == RTW_BIT(2));
 
 static
 ULONG
@@ -365,7 +367,12 @@ RtwVifSetLink(
     NTSTATUS Status;
 
     if (!Associated)
+    {
         Adapter->TxRateMask = 0;
+        Adapter->HtEnabled = FALSE;
+        Adapter->LinkSpeedBps = RTW_LINK_SPEED_BPS;
+        Adapter->CurrentPhyType = dot11_phy_type_erp;
+    }
     if (Bssid)
         RtlCopyMemory(Adapter->Bssid, Bssid, RTW_ADDRESS_LENGTH);
     else
@@ -388,26 +395,36 @@ RtwVifSetLink(
 NTSTATUS
 RtwVifSetRates(
     _In_ PRTW_ADAPTER Adapter,
-    _In_ ULONG RateMask)
+    _In_ ULONG RateMask,
+    _In_ USHORT HtMcs)
 {
     UCHAR Data[16];
     ULONG Mode = 0;
-    ULONG Mask = RateMask;
+    ULONG Mask = 0;
     UCHAR Lowest = 0;
     NTSTATUS Status;
 
     Adapter->TxRateMask = 0;
-    if (Mask & RTW_RATE_MASK_CCK)
+    if (RateMask & RTW_RATE_MASK_CCK)
         Mode |= RTW_RA_MODE_CCK;
-    if (Mask & RTW_RATE_MASK_OFDM)
+    if (RateMask & RTW_RATE_MASK_OFDM)
     {
         Mode |= RTW_RA_MODE_OFDM;
-        Mask &= RTW_RATE_MASK_OFDM | RTW_RA_MASK_SUBCCK;
+        Mask = RateMask & (RTW_RATE_MASK_OFDM | RTW_RA_MASK_SUBCCK);
+    }
+    else
+    {
+        Mask = RateMask & RTW_RATE_MASK_CCK;
+    }
+    if (HtMcs)
+    {
+        Mode |= RTW_RA_MODE_HT;
+        Mask |= RtwHtRaMask(HtMcs);
     }
     if (!Mask)
         return STATUS_NOT_SUPPORTED;
 
-    while (!(RateMask & (1UL << Lowest)))
+    while (Lowest < 32 && !(Mask & (1UL << Lowest)))
         Lowest++;
 
     RtlZeroMemory(Data, sizeof(Data));

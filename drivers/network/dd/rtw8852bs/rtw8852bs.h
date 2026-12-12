@@ -119,6 +119,7 @@
 #define RTW_RATE_MASK_CCK               0x00F
 #define RTW_RATE_MASK_OFDM              0xFF0
 #define DOT11_IE_VENDOR                 221
+#define RTW_LINK_SPEED_HT_BPS           144400000ULL
 
 #define RTW_BB_GAIN_BANDS               8
 #define RTW_LNA_GAIN_NUM                7
@@ -306,6 +307,8 @@ typedef struct _RTW_ADAPTER
     UCHAR RxPpduTransmitter[8][RTW_ADDRESS_LENGTH];
     UCHAR RxPpduValid;
     ULONG TxRateMask;
+    BOOLEAN HtEnabled;
+    ULONGLONG LinkSpeedBps;
     UCHAR TxLowestRate;
     ULONGLONG LastBeaconTime;
     KEVENT MlmeEvent;
@@ -755,4 +758,5 @@ RtwVifSetLink(
 NTSTATUS
 RtwVifSetRates(
     _In_ PRTW_ADAPTER Adapter,
-    _In_ ULONG RateMask);
+    _In_ ULONG RateMask,
+    _In_ USHORT HtMcs);

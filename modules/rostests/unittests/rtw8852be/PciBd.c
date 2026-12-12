@@ -8,6 +8,7 @@
 #include <apitest.h>
 #include <pcibd.h>
 #include <txrts.h>
+#include <htie.h>
 
 static
 VOID
@@ -83,4 +84,41 @@ START_TEST(TxRts)
     ok_int(RtwTxWantRts(TRUE, 1, 0), FALSE);
     ok_int(RtwTxWantRts(FALSE, 1, 0), TRUE);
     ok_int(RtwTxWantRts(FALSE, 0, 0), FALSE);
+}
+
+START_TEST(HtIe)
+{
+    UCHAR Ie[2 + RTW_HT_CAP_IE_LENGTH];
+    UCHAR Wmm[9];
+    ULONG Length;
+    ULONG i;
+
+    ok_hex(RtwHtRaMask(0x00FF), 0x000FF000UL);
+    ok_hex(RtwHtRaMask(0xFF00), 0xFF000000UL);
+    ok_hex(RtwHtRaMask(0xFFFF), 0xFF0FF000UL);
+    ok_hex(RtwHtRaMask(0x00FF) | 0xFF0UL, 0x000FFFF0UL);
+
+    Length = RtwAppendHtCapabilities(Ie, RTW_HT_CAP_INFO_DEFAULT, RTW_HT_AMPDU_PARAMS_DEFAULT, RTW_HT_MCS_2SS);
+    ok_int(Length, 2 + RTW_HT_CAP_IE_LENGTH);
+    ok_int(Ie[0], DOT11_IE_HT_CAPABILITIES);
+    ok_int(Ie[1], RTW_HT_CAP_IE_LENGTH);
+    ok_int(Ie[2], (UCHAR)RTW_HT_CAP_INFO_DEFAULT);
+    ok_int(Ie[3], (UCHAR)(RTW_HT_CAP_INFO_DEFAULT >> 8));
+    ok_int(Ie[4], RTW_HT_AMPDU_PARAMS_DEFAULT);
+    ok_int(Ie[5], 0xFF);
+    ok_int(Ie[6], 0xFF);
+    ok_int(Ie[17], 0x01);
+    for (i = 7; i < 17; i++)
+        ok_int(Ie[i], 0);
+    for (i = 18; i < Length; i++)
+        ok_int(Ie[i], 0);
+
+    Length = RtwAppendWmmInfo(Wmm);
+    ok_int(Length, 9);
+    ok_int(Wmm[0], 221);
+    ok_int(Wmm[1], 7);
+    ok_int(Wmm[2], 0x00);
+    ok_int(Wmm[3], 0x50);
+    ok_int(Wmm[4], 0xF2);
+    ok_int(Wmm[5], 0x02);
 }

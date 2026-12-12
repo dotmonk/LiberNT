@@ -6,6 +6,7 @@
  */
 
 #include "rtw8852bs.h"
+#include "htie.h"
 #include <rsna_ccmp.h>
 
 #define NDEBUG
@@ -123,8 +124,8 @@ RtwIndicateLinkState(
     LinkState.Header.Size = sizeof(NDIS_LINK_STATE);
     LinkState.MediaConnectState = Connected ? MediaConnectStateConnected : MediaConnectStateDisconnected;
     LinkState.MediaDuplexState = MediaDuplexStateFull;
-    LinkState.XmitLinkSpeed = Connected ? RTW_LINK_SPEED_BPS : NDIS_LINK_SPEED_UNKNOWN;
-    LinkState.RcvLinkSpeed = Connected ? RTW_LINK_SPEED_BPS : NDIS_LINK_SPEED_UNKNOWN;
+    LinkState.XmitLinkSpeed = Connected ? Adapter->LinkSpeedBps : NDIS_LINK_SPEED_UNKNOWN;
+    LinkState.RcvLinkSpeed = Connected ? Adapter->LinkSpeedBps : NDIS_LINK_SPEED_UNKNOWN;
     RtwIndicateDot11Status(Adapter, NDIS_STATUS_LINK_STATE, &LinkState, sizeof(LinkState));
 }
 
@@ -178,6 +179,21 @@ RtwBssRateMask(
     if (Bss->Channel > 14)
         Mask &= RTW_RATE_MASK_OFDM;
     return Mask;
+}
+
+static
+USHORT
+RtwBssHtMcs(
+    _In_ PRTW_BSS Bss)
+{
+    const UCHAR* Ie = RtwFindIe(Bss->Ies, Bss->IeLength, DOT11_IE_HT_CAPABILITIES);
+    USHORT ApMcs;
+
+    if (!Ie || Ie[1] < RTW_HT_CAP_IE_LENGTH)
+        return 0;
+
+    ApMcs = Ie[5] | ((USHORT)Ie[6] << 8);
+    return (USHORT)(ApMcs & RTW_HT_MCS_2SS);
 }
 
 static
@@ -879,7 +895,7 @@ RtwSendProbeRequest(
     _In_ PRTW_ADAPTER Adapter,
     _In_opt_ PDOT11_SSID Ssid)
 {
-    UCHAR Frame[DOT11_HEADER_LENGTH + 2 + DOT11_SSID_MAX_LENGTH + 32];
+    UCHAR Frame[DOT11_HEADER_LENGTH + 2 + DOT11_SSID_MAX_LENGTH + 32 + 2 + RTW_HT_CAP_IE_LENGTH + 9];
     ULONG Length;
 
     Length = RtwBuildHeader(Adapter, Frame, DOT11_SUBTYPE_PROBE_REQ, RtwBroadcast, RtwBroadcast);
@@ -895,6 +911,9 @@ RtwSendProbeRequest(
         Frame[Length++] = 0;
     }
     Length += RtwAppendRates(Adapter, Frame + Length);
+    Length += RtwAppendHtCapabilities(Frame + Length, RTW_HT_CAP_INFO_DEFAULT,
+                                      RTW_HT_AMPDU_PARAMS_DEFAULT, RTW_HT_MCS_2SS);
+    Length += RtwAppendWmmInfo(Frame + Length);
     RtwTxFrame(Adapter, Frame, Length, TRUE);
 }
 
@@ -1282,9 +1301,11 @@ RtwAssociate(
     _In_ PRTW_ADAPTER Adapter,
     _In_ PRTW_BSS Bss)
 {
-    UCHAR Frame[DOT11_HEADER_LENGTH + 4 + 2 + DOT11_SSID_MAX_LENGTH + 32 + 24 + 3];
+    UCHAR Frame[DOT11_HEADER_LENGTH + 4 + 2 + DOT11_SSID_MAX_LENGTH + 32 + 24 + 3 +
+                2 + RTW_HT_CAP_IE_LENGTH + 9];
     ULONG Length, BodyStart, Attempt, Comebacks = 0;
     USHORT Capability;
+    USHORT HtMcs = RtwBssHtMcs(Bss);
     BOOLEAN Secure = Adapter->AuthAlgorithm == DOT11_AUTH_ALGO_RSNA_PSK ||
                      Adapter->AuthAlgorithm == DOT11_AUTH_ALGO_WPA3_SAE;
 
@@ -1297,6 +1318,8 @@ RtwAssociate(
             Capability |= 0x0010;
         if (Bss->Channel <= 14)
             Capability |= Bss->Capability & 0x0400;
+        if (HtMcs)
+            Capability |= DOT11_CAP_QOS;
         Frame[Length++] = (UCHAR)Capability;
         Frame[Length++] = (UCHAR)(Capability >> 8);
         Frame[Length++] = 10;
@@ -1314,6 +1337,12 @@ RtwAssociate(
             Frame[Length++] = RTW_EID_RSNXE;
             Frame[Length++] = 1;
             Frame[Length++] = RTW_RSNXE_SAE_H2E;
+        }
+        if (HtMcs)
+        {
+            Length += RtwAppendHtCapabilities(Frame + Length, RTW_HT_CAP_INFO_DEFAULT,
+                                              RTW_HT_AMPDU_PARAMS_DEFAULT, HtMcs);
+            Length += RtwAppendWmmInfo(Frame + Length);
         }
 
         Adapter->AssocRequestIeLength = Length - BodyStart;
@@ -1588,8 +1617,15 @@ RtwDoConnect(
         NdisReleaseSpinLock(&Adapter->Lock);
         DPRINT1("RTW8852BS: management frame protection %s\n", Adapter->PmfActive ? "active" : "off");
 
-        RtwVifSetLink(Adapter, Bss->Bssid, TRUE, Adapter->AssociationId, Bss->BeaconPeriod);
-        RtwVifSetRates(Adapter, RtwBssRateMask(Bss));
+        {
+            USHORT HtMcs = RtwBssHtMcs(Bss);
+
+            Adapter->HtEnabled = HtMcs != 0;
+            Adapter->LinkSpeedBps = Adapter->HtEnabled ? RTW_LINK_SPEED_HT_BPS : RTW_LINK_SPEED_BPS;
+            Adapter->CurrentPhyType = Adapter->HtEnabled ? dot11_phy_type_ht : dot11_phy_type_erp;
+            RtwVifSetLink(Adapter, Bss->Bssid, TRUE, Adapter->AssociationId, Bss->BeaconPeriod);
+            RtwVifSetRates(Adapter, RtwBssRateMask(Bss), HtMcs);
+        }
         RtwSetRxFilter(Adapter, FALSE);
         RtwIndicateAssociationCompletion(Adapter, Bss->Bssid, DOT11_ASSOC_STATUS_SUCCESS);
         RtwReleaseHeldReceives(Adapter, TRUE);
