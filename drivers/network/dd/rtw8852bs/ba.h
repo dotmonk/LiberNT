@@ -11,6 +11,8 @@
 #define RTW_ADDBA_REQUEST               0
 #define RTW_ADDBA_RESPONSE              1
 #define RTW_DELBA                       2
+#define RTW_ADDBA_STATUS_SUCCESS        0
+#define RTW_ADDBA_STATUS_REFUSED        37
 #define RTW_ADDBA_REQUEST_LENGTH        9
 #define RTW_ADDBA_RESPONSE_LENGTH       9
 #define RTW_DELBA_LENGTH                6
