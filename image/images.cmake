@@ -8,10 +8,6 @@ string(REGEX REPLACE "^.*\"([^\"]+)\".*$" "\\1" _pcat_image "${_pcat_image}")
 string(TOLOWER "${_pcat_image}" BOOTLOADER_PCAT_IMAGE)
 set_property(GLOBAL PROPERTY BOOTLOADER_PCAT_IMAGE ${BOOTLOADER_PCAT_IMAGE})
 
-option(LATTEPANDAMU_SUPPORT "Enable the LattePanda Mu board profile" OFF)
-if(LATTEPANDAMU_SUPPORT AND NOT ARCH STREQUAL "amd64")
-    message(FATAL_ERROR "The LattePanda Mu profile requires ARCH=amd64")
-endif()
 set(BOOTLOADER_HTTP_BOOT_URL "" CACHE STRING
     "URL of the live image the boot manager's HTTP boot downloads")
 set(BOOTLOADER_HTTP_BOOT_IP "" CACHE STRING
@@ -35,9 +31,7 @@ set(BOOTLOADER_PREINSTALL_OPTIONS "" CACHE STRING
 
 # EFI platform ID - Used for naming the EFI boot image on supported platforms.
 if(ARCH STREQUAL "i386")
-    if(NOT (SARCH STREQUAL "pc98" OR SARCH STREQUAL "xbox"))
-        set(EFI_PLATFORM_ID "ia32")
-    endif()
+    set(EFI_PLATFORM_ID "ia32")
 elseif(ARCH STREQUAL "amd64")
     set(EFI_PLATFORM_ID "x64")
 elseif(ARCH STREQUAL "ia64")
@@ -85,7 +79,7 @@ if(DEFINED EFI_PLATFORM_ID)
     set(_efisys_depends native-fatten ${_uefi_loader_deps})
     set(_uefi_driver_fatten_options)
     set(_uefi_driver_files)
-    if(BOOTLOADER_HTTP_BOOT AND (LATTEPANDAMU_SUPPORT OR RPI_SUPPORT))
+    if(BOOTLOADER_HTTP_BOOT AND (ARCH STREQUAL "amd64" OR RPI_SUPPORT))
         set(_uefi_driver_dir "${REACTOS_SOURCE_DIR}/media/boot/uefi_drivers/${ARCH}")
         file(GLOB _uefi_driver_files CONFIGURE_DEPENDS "${_uefi_driver_dir}/*.efi")
         foreach(_driver ${BOOTLOADER_HTTP_BOOT_EXTRA_DRIVERS})
@@ -190,8 +184,6 @@ endif()
 set(BOOTCD_HYBRID_DEPENDS)
 set(BOOTCD_HYBRID_COMMAND)
 if(DEFINED EFI_PLATFORM_ID)
-    string(UUID _bootcd_disk NAMESPACE 354fa6e5-5e45-49af-91bf-1fd2754e470a NAME "LiberNT boot CD" TYPE SHA1)
-    string(SUBSTRING "${_bootcd_disk}" 0 8 _bootcd_signature)
     set(_bootcd_hybrid_mbr)
     set(BOOTCD_HYBRID_DEPENDS native-mkdiskimg)
     if(BOOTLOADER_UEFI AND (ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64") AND NOT MSVC)
@@ -199,7 +191,7 @@ if(DEFINED EFI_PLATFORM_ID)
         list(APPEND BOOTCD_HYBRID_DEPENDS biosisombr)
     endif()
     set(BOOTCD_HYBRID_COMMAND
-        COMMAND native-mkdiskimg -cd ${REACTOS_BINARY_DIR}/LiberNT.iso ${_bootcd_hybrid_mbr} -signature ${_bootcd_signature} -diskid ${_bootcd_disk})
+        COMMAND native-mkdiskimg -cd ${REACTOS_BINARY_DIR}/LiberNT.iso ${_bootcd_hybrid_mbr})
 endif()
 
 
@@ -269,6 +261,7 @@ function(image_list_command _image _var)
         -DOPTIONAL=${CMAKE_CURRENT_BINARY_DIR}/${_image}.optional.$<CONFIG>.lst
         -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/${_image}.effective.lst
         -DSYSTEM_DIR=Windows
+        -DSYSTEM_CATALOG=${CMAKE_CURRENT_BINARY_DIR}/${_image}
         -DINVENTORY=${CMAKE_CURRENT_BINARY_DIR}/${_image}.files
         "-DINVENTORY_HEADER=LiberNT ${KERNEL_VERSION} ${KERNEL_VERSION_BUILD}-${REVISION}"
         -DINVENTORY_BUILD=${LIBERNT_BUILD_NUMBER}
@@ -279,6 +272,9 @@ function(image_list_command _image _var)
             --osslsigncode ${OSSLSIGNCODE_PROGRAM} --cert ${LIBERNT_CODESIGN_CERT} --key ${LIBERNT_CODESIGN_KEY}
             --root ${REACTOS_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/${_image}.effective.lst)
     endif()
+    list(APPEND _command COMMAND native-syscatalog sign ${SYSCATALOG_DIR}/key.der ${SYSCATALOG_DIR}/certificate.der
+        ${REACTOS_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/${_image}.effective.lst
+        ${CMAKE_CURRENT_BINARY_DIR}/${_image}.sha1.cat ${CMAKE_CURRENT_BINARY_DIR}/${_image}.sha256.cat)
     set(${_var} ${_command} PARENT_SCOPE)
 endfunction()
 
@@ -392,6 +388,7 @@ string(ASCII 27 _escape)
 add_custom_target(bootcd
     COMMAND ${CMAKE_COMMAND} -E echo "${_escape}[33mWarning bootcd is deprecated as ninja liberntiso now builds LiberNT.iso${_escape}[0m"
     VERBATIM)
+add_dependencies(liberntiso native-syscatalog)
 add_dependencies(bootcd liberntiso)
 if(_bootcd_wim_command)
     add_dependencies(liberntiso preinstall_files)
@@ -513,7 +510,7 @@ file(APPEND ${CMAKE_CURRENT_BINARY_DIR}/preinstall.cmake.lst
 # Both partitions start on 1-MB boundaries.
 set(_preinstall_boot_partition_size_mb 64)
 set(_preinstall_boot_partition_start_mb 1)
-if(SPACEMIT_K1_SUPPORT AND NOT ORANGEPI_RV2_SUPPORT)
+if(SPACEMIT_K1_SUPPORT)
     set(_preinstall_boot_partition_start_mb ${SPACEMIT_K1_BOOT_PARTITION_START_MB})
 endif()
 math(EXPR _preinstall_boot_partition_start "${_preinstall_boot_partition_start_mb} * 2048")
@@ -582,7 +579,7 @@ set(_liberntimg_deps native-mkdiskimg)
 set(_liberntimg_leading_args)
 set(_liberntimg_boot_partition_args)
 set(_liberntimg_system_partition_args)
-if(SPACEMIT_K1_SUPPORT AND NOT ORANGEPI_RV2_SUPPORT)
+if(SPACEMIT_K1_SUPPORT)
     list(APPEND _liberntimg_mbr_args -gpt -mbr ${SPACEMIT_K1_BOOTINFO})
     list(APPEND _liberntimg_leading_args
         -data ${SPACEMIT_K1_OPENSBI}
@@ -611,16 +608,6 @@ if(SPACEMIT_K1_SUPPORT AND NOT ORANGEPI_RV2_SUPPORT)
         ${SPACEMIT_K1_UBOOT_ENV} ${SPACEMIT_K1_BOOT_SCRIPT} ${SPACEMIT_K1_RV2_DTB})
     list(APPEND _liberntimg_deps
         ${SPACEMIT_K1_BOOTINFO} ${SPACEMIT_K1_FSBL} ${SPACEMIT_K1_OPENSBI} ${SPACEMIT_K1_UBOOT})
-endif()
-if(ORANGEPI_RV2_SUPPORT)
-    set(_preinstall_boot_partition_fs fat32)
-    list(APPEND _preinstall_boot_partition_files
-        -add ${SPACEMIT_K1_UBOOT_ENV} env_k1-x.txt
-        -add ${SPACEMIT_K1_BOOT_SCRIPT} boot.scr
-        -mkdir dtb
-        -add ${SPACEMIT_K1_RV2_DTB} dtb/x1_orangepi-rv2.dtb)
-    list(APPEND _preinstall_partition_deps
-        ${SPACEMIT_K1_UBOOT_ENV} ${SPACEMIT_K1_BOOT_SCRIPT} ${SPACEMIT_K1_RV2_DTB})
 endif()
 if(STARFIVE_JH7110_SUPPORT)
     set(_preinstall_boot_partition_fs fat32)
@@ -691,7 +678,7 @@ if(DEFINED EFI_PLATFORM_ID)
         libernt_standard_disk_ids()
     endif()
     set(_preinstall_uefi_driver_files ${_uefi_driver_files})
-    if(BOOTLOADER_UEFI AND BOOTLOADER_HTTP_BOOT AND BOOTLOADER_HTTP_SYNC AND NOT _preinstall_uefi_driver_files)
+    if(DBG AND NOT _preinstall_uefi_driver_files)
         file(GLOB _preinstall_uefi_driver_files CONFIGURE_DEPENDS
             "${REACTOS_SOURCE_DIR}/media/boot/uefi_drivers/${ARCH}/*.efi")
     endif()
@@ -711,6 +698,7 @@ set(_preinstall_list_always ${CMAKE_CURRENT_BINARY_DIR}/preinstall.effective.alw
 add_custom_command(
     OUTPUT ${_preinstall_list_always}
     BYPRODUCTS ${_preinstall_list_file} ${CMAKE_CURRENT_BINARY_DIR}/preinstall.files
+        ${CMAKE_CURRENT_BINARY_DIR}/preinstall.sha1.cat ${CMAKE_CURRENT_BINARY_DIR}/preinstall.sha256.cat
         ${_rosprofiler_image_symbol_dir}/rosprofiler-symbols.txt
     COMMAND ${_preinstall_list_command}
     COMMAND ${CMAKE_COMMAND}
@@ -726,7 +714,7 @@ add_custom_command(
     VERBATIM)
 set_source_files_properties(${_preinstall_list_always} PROPERTIES SYMBOLIC TRUE)
 add_custom_target(preinstall_list DEPENDS ${_preinstall_list_always})
-add_dependencies(preinstall_list preinstall_files)
+add_dependencies(preinstall_list preinstall_files native-syscatalog)
 
 # Commands that build a disk image from the payload list read the payload files
 # it names; this depfile makes them depend on every one of those files.
