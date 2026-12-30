@@ -201,6 +201,16 @@ RtwBssHtMcs(
 }
 
 static
+UCHAR
+RtwBssAmpduParams(
+    _In_ PRTW_BSS Bss)
+{
+    const UCHAR* Ie = RtwFindIe(Bss->Ies, Bss->IeLength, DOT11_IE_HT_CAPABILITIES);
+
+    return Ie && Ie[1] >= RTW_HT_CAP_IE_LENGTH ? Ie[4] : 0;
+}
+
+static
 CHAR
 RtwBssHt40Offset(
     _In_ PRTW_BSS Bss)
@@ -582,6 +592,7 @@ RtwHandleBlockAckAction(
     ULONG ResponseLength;
     USHORT Params, Timeout, SeqCtrl, BufSize, Ssn;
     UCHAR Tid, Entry;
+    BOOLEAN Active;
     NTSTATUS Status;
 
     if (Length < 2)
@@ -625,12 +636,34 @@ RtwHandleBlockAckAction(
         return;
     }
 
+    if (Body[1] == RTW_ADDBA_RESPONSE)
+    {
+        NdisAcquireSpinLock(&Adapter->Lock);
+        RtwTxAggResponse(&Adapter->TxAgg, Body, Length);
+        Active = Adapter->TxAgg.State == RtwTxAggActive;
+        BufSize = Adapter->TxAgg.Size;
+        NdisReleaseSpinLock(&Adapter->Lock);
+        DPRINT1("RTW8852BS: transmit aggregation %s, %u frames\n", Active ? "on" : "refused", BufSize);
+        return;
+    }
+
     if (Body[1] == RTW_DELBA)
     {
         if (Length < RTW_DELBA_LENGTH)
             return;
         Params = Body[2] | ((USHORT)Body[3] << 8);
         Tid = (UCHAR)((Params >> 12) & 0xF);
+        if (!(Params & RTW_DELBA_INITIATOR))
+        {
+            if (Tid == RTW_TX_AGG_TID)
+            {
+                NdisAcquireSpinLock(&Adapter->Lock);
+                Adapter->TxAgg.State = RtwTxAggIdle;
+                NdisReleaseSpinLock(&Adapter->Lock);
+                DPRINT1("RTW8852BS: transmit aggregation ended by the AP\n");
+            }
+            return;
+        }
         RtwStopReorder(Adapter, Tid);
         NdisAcquireSpinLock(&Adapter->Lock);
         if (RtwReleaseBaCam(Adapter, Tid, &Entry))
@@ -1874,6 +1907,7 @@ RtwLeave(
     Adapter->PmfActive = FALSE;
     Adapter->SoftwareCrypto = FALSE;
     Adapter->SaQueryPending = FALSE;
+    RtwTxAggReset(&Adapter->TxAgg, FALSE, 0);
     Adapter->BaCamMap = 0;
     Adapter->BaCamTid[0] = 0;
     Adapter->BaCamTid[1] = 0;
@@ -1951,6 +1985,7 @@ RtwDoConnect(
     if (Status == DOT11_ASSOC_STATUS_SUCCESS)
     {
         NdisAcquireSpinLock(&Adapter->Lock);
+        RtwTxAggReset(&Adapter->TxAgg, RtwBssHtMcs(Bss) != 0, RtwBssAmpduParams(Bss));
         Adapter->AssociationId = Adapter->MlmeAid;
         Adapter->ConnectedRssi = Bss->Rssi;
         Adapter->LastBeaconTime = KeQueryInterruptTime();
@@ -2017,6 +2052,25 @@ RtwCheckLink(
 
 }
 
+static
+VOID
+RtwRequestTxAggregation(
+    _In_ PRTW_ADAPTER Adapter)
+{
+    UCHAR Frame[DOT11_HEADER_LENGTH + RTW_ADDBA_REQUEST_LENGTH];
+    BOOLEAN Request;
+    ULONG Length;
+
+    Length = RtwBuildHeader(Adapter, Frame, DOT11_SUBTYPE_ACTION, Adapter->ConnectedBssid, Adapter->ConnectedBssid);
+    NdisAcquireSpinLock(&Adapter->Lock);
+    Request = Adapter->LinkState == RtwLinkAssociated &&
+              (!Adapter->SoftwareCrypto || Adapter->MgmtKeyValid) &&
+              RtwTxAggRequest(&Adapter->TxAgg, KeQueryInterruptTime(), Frame + Length);
+    NdisReleaseSpinLock(&Adapter->Lock);
+    if (Request)
+        RtwSendManagement(Adapter, Frame, Length + RTW_ADDBA_REQUEST_LENGTH);
+}
+
 VOID
 NTAPI
 RtwCommandThread(
@@ -2067,6 +2121,7 @@ RtwCommandThread(
             RtwDoScan(Adapter);
 
         RtwCheckLink(Adapter);
+        RtwRequestTxAggregation(Adapter);
     }
 
     RtwLeave(Adapter, TRUE, DOT11_DISASSOC_REASON_OS);

@@ -16,6 +16,7 @@
 #include "reg.h"
 #include "hwkey.h"
 #include "reorder.h"
+#include "txagg.h"
 
 #define RTW_TAG                         'B88R'
 
@@ -341,6 +342,7 @@ typedef struct _RTW_ADAPTER
     UCHAR HwKeySlot;
     ULONGLONG DataRxPn[RTW_RX_REPLAY_COUNTERS];
     RTW_REORDER Reorder[RTW_REORDER_TIDS];
+    RTW_TX_AGG TxAgg;
     BOOLEAN GroupKeyValid[4];
     UCHAR GroupKey[4][16];
     ULONGLONG GroupRxPn[4];

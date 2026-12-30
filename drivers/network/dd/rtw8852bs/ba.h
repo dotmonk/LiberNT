@@ -16,6 +16,7 @@
 #define RTW_ADDBA_REQUEST_LENGTH        9
 #define RTW_ADDBA_RESPONSE_LENGTH       9
 #define RTW_DELBA_LENGTH                6
+#define RTW_DELBA_INITIATOR             0x0800
 #define RTW_BA_POLICY_IMMEDIATE         0x0002
 #define RTW_BA_TID_SHIFT                2
 #define RTW_BA_TID_MASK                 0x003C

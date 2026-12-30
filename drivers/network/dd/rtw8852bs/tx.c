@@ -98,14 +98,17 @@ RtwTxFrame(
     _In_ BOOLEAN Management)
 {
     PUCHAR Wd = Adapter->TxBuffer;
+    ULONG Body3 = 0, Info1 = 0, Info2 = 0;
     UCHAR Channel, Qsel, Rate, LowestRate;
-    BOOLEAN Group, UseRate = TRUE;
+    BOOLEAN Group, Qos, UseRate = TRUE;
+    USHORT Sequence = 0;
     NTSTATUS Status;
 
     if (Length < 24 || Length + RTW_WD_LENGTH > RTW_TX_BUFFER_SIZE || !Adapter->PowerOn)
         return STATUS_INVALID_PARAMETER;
 
     Group = (Frame[4] & 0x01) != 0;
+    Qos = !Management && RtwIsQosData(Frame);
     LowestRate = Adapter->CurrentChannel > 14 ? RTW_HW_RATE_OFDM6 : RTW_HW_RATE_CCK1;
     if (Management || Group)
     {
@@ -126,26 +129,40 @@ RtwTxFrame(
 
     ExAcquireFastMutex(&Adapter->TxLock);
 
+    if (Qos)
+    {
+        NdisAcquireSpinLock(&Adapter->Lock);
+        RtwTxAggDescriptor(&Adapter->TxAgg, &Sequence, &Body3, &Info1, &Info2);
+        NdisReleaseSpinLock(&Adapter->Lock);
+    }
+
     RtlZeroMemory(Wd, RTW_WD_LENGTH);
     RtwPutLe32(Wd,
                RTW_WD_BODY0_WD_INFO_EN |
                ((ULONG)Channel << RTW_WD_BODY0_CHANNEL_DMA_SHIFT) |
                RTW_WD_BODY0_STF_MODE |
-               (RTW_MGMT_HW_SSN_SEL << RTW_WD_BODY0_HW_SSN_SEL_SHIFT) |
-               (RTW_MGMT_HW_SEQ_MODE << RTW_WD_BODY0_HW_SSN_MODE_SHIFT));
+               (Qos ? 0 : (RTW_MGMT_HW_SSN_SEL << RTW_WD_BODY0_HW_SSN_SEL_SHIFT) |
+                          (RTW_MGMT_HW_SEQ_MODE << RTW_WD_BODY0_HW_SSN_MODE_SHIFT)));
     RtwPutLe32(Wd + 8,
                (Length & RTW_WD_BODY2_TXPKT_SIZE_MASK) |
                ((ULONG)Qsel << RTW_WD_BODY2_QSEL_SHIFT) |
                (0UL << RTW_WD_BODY2_MACID_SHIFT));
+    RtwPutLe32(Wd + 12, Body3);
     RtwPutLe32(Wd + RTW_WD_BODY_LENGTH,
                (UseRate ? RTW_WD_INFO0_USE_RATE : 0) |
                ((ULONG)Rate << RTW_WD_INFO0_DATA_RATE_SHIFT) |
                (Management ? RTW_WD_INFO0_DISDATAFB : 0));
-    RtwPutLe32(Wd + RTW_WD_BODY_LENGTH + 4, (ULONG)LowestRate << RTW_WD_INFO1_RTY_LOWEST_SHIFT);
+    RtwPutLe32(Wd + RTW_WD_BODY_LENGTH + 4, ((ULONG)LowestRate << RTW_WD_INFO1_RTY_LOWEST_SHIFT) | Info1);
+    RtwPutLe32(Wd + RTW_WD_BODY_LENGTH + 8, Info2);
     RtwPutLe32(Wd + RTW_WD_BODY_LENGTH + 16,
                (RtwTxWantRts(Group, Length, Adapter->RtsThreshold) ? RTW_WD_INFO4_RTS_EN : 0) |
                RTW_WD_INFO4_HW_RTS_EN);
     RtlCopyMemory(Wd + RTW_WD_LENGTH, Frame, Length);
+    if (Qos)
+    {
+        Wd[RTW_WD_LENGTH + 22] = (UCHAR)(Sequence << 4);
+        Wd[RTW_WD_LENGTH + 23] = (UCHAR)(Sequence >> 4);
+    }
 
 #if defined(RTW_BUS_PCIE)
     Status = RtwBusWritePacket(Adapter, Channel, RTW_WD_LENGTH + Length);
@@ -214,6 +231,8 @@ RtwSendNetBuffer(
     if (Data != Storage)
         RtlCopyMemory(Storage, Data, Length);
 
+    if (Adapter->TxAgg.Qos)
+        RtwInsertQosControl(Storage, &Length);
     if (!Exempt)
         RtwSoftwareEncrypt(Adapter, Storage, &Length);
 
