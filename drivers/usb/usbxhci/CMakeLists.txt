@@ -1,7 +1,6 @@
 list(APPEND SOURCE
     usbxhci.c
     usbxhci.h
-    xhci_interval.h
     tt.c)
 
 add_library(usbxhci MODULE
@@ -12,4 +11,4 @@ add_library(usbxhci MODULE
 set_module_type(usbxhci kernelmodedriver)
 add_importlibs(usbxhci usbport usbd hal ntoskrnl)
 add_pch(usbxhci usbxhci.h SOURCE)
-add_cd_file(TARGET usbxhci DESTINATION reactos/system32/drivers NO_CAB FOR all)
+add_cd_file(TARGET usbxhci DESTINATION libernt/system32/drivers NO_CAB FOR all)
