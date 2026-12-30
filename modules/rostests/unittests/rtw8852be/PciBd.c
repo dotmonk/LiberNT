@@ -159,6 +159,72 @@ START_TEST(HtIe)
     ok_int(Wmm[5], 0x02);
 }
 
+START_TEST(VhtIe)
+{
+    static const struct { UCHAR Primary; CHAR Ht40; UCHAR Center; CHAR Offset; UCHAR Sub20; UCHAR Sub40; } Vht80[] =
+    {
+        { 36, 2, 42, 6, 4, 10 }, { 40, -2, 42, 2, 2, 10 }, { 44, 2, 42, -2, 1, 9 }, { 48, -2, 42, -6, 3, 9 },
+        { 52, 2, 58, 6, 4, 10 }, { 100, 2, 106, 6, 4, 10 }, { 128, -2, 122, -6, 3, 9 }, { 144, -2, 138, -6, 3, 9 },
+        { 149, 2, 155, 6, 4, 10 }, { 153, -2, 155, 2, 2, 10 }, { 157, 2, 155, -2, 1, 9 }, { 161, -2, 155, -6, 3, 9 },
+    };
+    static const struct { UCHAR Primary; CHAR Ht40; UCHAR Width; UCHAR Center; } Invalid[] =
+    {
+        { 36, 0, 1, 42 }, { 36, 2, 0, 42 }, { 36, 2, 2, 42 }, { 36, 2, 3, 42 }, { 36, 2, 1, 0 }, { 36, 2, 1, 50 },
+        { 36, 2, 1, 58 }, { 36, 2, 1, 38 }, { 48, -2, 1, 50 }, { 40, 2, 1, 42 }, { 36, 2, 1, 155 }, { 1, 2, 1, 7 },
+    };
+    static const UCHAR Expected[] = { 191, 12, 0x30, 0x01, 0x80, 0x03, 0xFA, 0xFF, 0, 0, 0xFA, 0xFF, 0, 0 };
+    UCHAR Operation[2 + RTW_VHT_OPERATION_IE_LENGTH] = { DOT11_IE_VHT_OPERATION, RTW_VHT_OPERATION_IE_LENGTH, 1 };
+    UCHAR Ie[2 + RTW_VHT_CAP_IE_LENGTH];
+    CHAR Offset;
+    ULONG i;
+
+    for (i = 0; i < RTL_NUMBER_OF(Vht80); i++)
+    {
+        Operation[3] = Vht80[i].Center;
+        Offset = RtwVht80Offset(Operation, Vht80[i].Primary, Vht80[i].Ht40);
+        ok(Offset == Vht80[i].Offset, "channel %u: offset %d\n", Vht80[i].Primary, Offset);
+        ok_int(RtwPrimarySubchannel(Offset), Vht80[i].Sub20);
+        ok_int(RtwPrimarySubchannel40(Offset, RTW_WIDTH_80), Vht80[i].Sub40);
+    }
+
+    for (i = 0; i < RTL_NUMBER_OF(Invalid); i++)
+    {
+        Operation[2] = Invalid[i].Width;
+        Operation[3] = Invalid[i].Center;
+        Offset = RtwVht80Offset(Operation, Invalid[i].Primary, Invalid[i].Ht40);
+        ok(Offset == 0, "invalid %lu: offset %d\n", i, Offset);
+    }
+
+    Operation[2] = 1;
+    Operation[3] = 42;
+    ok_int(RtwVht80Offset(Operation, 36, 2), 6);
+    ok_int(RtwVht80Offset(NULL, 36, 2), 0);
+    Operation[1] = RTW_VHT_OPERATION_IE_LENGTH - 1;
+    ok_int(RtwVht80Offset(Operation, 36, 2), 0);
+
+    ok_int(RtwPrimarySubchannel40(2, RTW_WIDTH_40), 0);
+    ok_int(RtwPrimarySubchannel40(-2, RTW_WIDTH_40), 0);
+    ok_int(RtwPrimarySubchannel40(0, RTW_WIDTH_20), 0);
+
+    ok(RtwVhtRaMask(0xFFFA, RTW_WIDTH_80) == 0x3FF3FF000ULL, "two streams, MCS 9\n");
+    ok(RtwVhtRaMask(0xFFFA, RTW_WIDTH_40) == 0x3FF3FF000ULL, "two streams, MCS 9, 40 MHz\n");
+    ok(RtwVhtRaMask(0xFFFA, RTW_WIDTH_20) == 0x1FF1FF000ULL, "two streams, MCS 9, 20 MHz\n");
+    ok(RtwVhtRaMask(0xFFF5, RTW_WIDTH_80) == 0x1FF1FF000ULL, "two streams, MCS 8\n");
+    ok(RtwVhtRaMask(0xFFF0, RTW_WIDTH_80) == 0x0FF0FF000ULL, "two streams, MCS 7\n");
+    ok(RtwVhtRaMask(0xFFFE, RTW_WIDTH_80) == 0x0003FF000ULL, "one stream\n");
+    ok(RtwVhtRaMask(0xAAAA, RTW_WIDTH_80) == 0x3FF3FF000ULL, "eight streams\n");
+    ok(RtwVhtRaMask(0xFFFF, RTW_WIDTH_80) == 0, "no streams\n");
+
+    ok(RtwLinkSpeed(FALSE, RTW_WIDTH_20) == 144400000ULL, "HT20\n");
+    ok(RtwLinkSpeed(FALSE, RTW_WIDTH_40) == 300000000ULL, "HT40\n");
+    ok(RtwLinkSpeed(TRUE, RTW_WIDTH_20) == 173300000ULL, "VHT20\n");
+    ok(RtwLinkSpeed(TRUE, RTW_WIDTH_40) == 400000000ULL, "VHT40\n");
+    ok(RtwLinkSpeed(TRUE, RTW_WIDTH_80) == 866700000ULL, "VHT80\n");
+
+    ok_int(RtwAppendVhtCapabilities(Ie), sizeof(Expected));
+    ok(RtlEqualMemory(Ie, Expected, sizeof(Expected)), "VHT Capabilities element\n");
+}
+
 START_TEST(Ba)
 {
     UCHAR Out[RTW_H2C_BA_CAM_LENGTH];

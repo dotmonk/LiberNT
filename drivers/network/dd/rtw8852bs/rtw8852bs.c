@@ -6,6 +6,7 @@
  */
 
 #include "rtw8852bs.h"
+#include "htie.h"
 
 #define NDEBUG
 #include <debug.h>
@@ -219,8 +220,8 @@ RtwSetAttributes(
     General.MediaType = NdisMediumNative802_11;
     General.PhysicalMediumType = NdisPhysicalMediumNative802_11;
     General.MtuSize = RTW_MTU_SIZE;
-    General.MaxXmitLinkSpeed = RTW_LINK_SPEED_HT40_BPS;
-    General.MaxRcvLinkSpeed = RTW_LINK_SPEED_HT40_BPS;
+    General.MaxXmitLinkSpeed = RtwLinkSpeed(TRUE, RTW_WIDTH_80);
+    General.MaxRcvLinkSpeed = RtwLinkSpeed(TRUE, RTW_WIDTH_80);
     General.XmitLinkSpeed = NDIS_LINK_SPEED_UNKNOWN;
     General.RcvLinkSpeed = NDIS_LINK_SPEED_UNKNOWN;
     General.MediaConnectState = MediaConnectStateDisconnected;

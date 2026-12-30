@@ -5,6 +5,7 @@ extern void func_PciBd(void);
 extern void func_PciTx(void);
 extern void func_TxRts(void);
 extern void func_HtIe(void);
+extern void func_VhtIe(void);
 extern void func_Ba(void);
 extern void func_Reorder(void);
 extern void func_HwKey(void);
@@ -16,6 +17,7 @@ const struct test winetest_testlist[] =
     { "PciTx", func_PciTx },
     { "TxRts", func_TxRts },
     { "HtIe", func_HtIe },
+    { "VhtIe", func_VhtIe },
     { "Ba", func_Ba },
     { "Reorder", func_Reorder },
     { "HwKey", func_HwKey },

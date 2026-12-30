@@ -54,10 +54,12 @@
 #define RTW_H2C_RA_W0_MODE_SHIFT        1
 #define RTW_H2C_RA_W0_BW_SHIFT          6
 #define RTW_H2C_RA_W0_MACID_SHIFT       8
-#define RTW_RA_BW_20                    0
-#define RTW_RA_BW_40                    1
 #define RTW_H2C_RA_W0_UPD_ALL           RTW_BIT(20)
+#define RTW_H2C_RA_W0_SGI               RTW_BIT(21)
+#define RTW_H2C_RA_W0_LDPC              RTW_BIT(22)
+#define RTW_H2C_RA_W0_SS_NUM_SHIFT      24
 C_ASSERT(RTW_RA_MODE_HT == RTW_BIT(2));
+C_ASSERT(RTW_RA_MODE_VHT == RTW_BIT(3));
 
 static
 ULONG
@@ -449,11 +451,13 @@ NTSTATUS
 RtwVifSetRates(
     _In_ PRTW_ADAPTER Adapter,
     _In_ ULONG RateMask,
-    _In_ USHORT HtMcs)
+    _In_ USHORT HtMcs,
+    _In_opt_ const UCHAR* VhtCapabilities)
 {
     UCHAR Data[16];
     ULONG Mode = 0;
-    ULONG Mask = 0;
+    ULONG Flags = 0;
+    ULONGLONG Mask = 0;
     UCHAR Lowest = 0;
     NTSTATUS Status;
 
@@ -469,7 +473,20 @@ RtwVifSetRates(
     {
         Mask = RateMask & RTW_RATE_MASK_CCK;
     }
-    if (HtMcs)
+    if (VhtCapabilities)
+    {
+        USHORT McsMap = VhtCapabilities[6] | ((USHORT)VhtCapabilities[7] << 8);
+
+        Mode |= RTW_RA_MODE_VHT;
+        Mask |= RtwVhtRaMask(McsMap, Adapter->ChannelWidth);
+        if (Adapter->ChannelWidth == RTW_WIDTH_80 && (VhtCapabilities[2] & RTW_VHT_CAP_SGI_80))
+            Flags |= RTW_H2C_RA_W0_SGI;
+        if (VhtCapabilities[2] & RTW_VHT_CAP_RX_LDPC)
+            Flags |= RTW_H2C_RA_W0_LDPC;
+        if (Mask >> RTW_RA_HT_2SS_SHIFT)
+            Flags |= 1UL << RTW_H2C_RA_W0_SS_NUM_SHIFT;
+    }
+    else if (HtMcs)
     {
         Mode |= RTW_RA_MODE_HT;
         Mask |= RtwHtRaMask(HtMcs);
@@ -483,10 +500,11 @@ RtwVifSetRates(
     RtlZeroMemory(Data, sizeof(Data));
     RtwPutLe32(Data,
                (Mode << RTW_H2C_RA_W0_MODE_SHIFT) |
-               ((ULONG)(Adapter->ChannelOffset ? RTW_RA_BW_40 : RTW_RA_BW_20) << RTW_H2C_RA_W0_BW_SHIFT) |
+               ((ULONG)Adapter->ChannelWidth << RTW_H2C_RA_W0_BW_SHIFT) |
                ((ULONG)RTW_MACID << RTW_H2C_RA_W0_MACID_SHIFT) |
-               RTW_H2C_RA_W0_UPD_ALL);
-    RtwPutLe32(Data + 4, Mask);
+               RTW_H2C_RA_W0_UPD_ALL | Flags);
+    RtwPutLe32(Data + 4, (ULONG)Mask);
+    RtwPutLe32(Data + 8, (ULONG)(Mask >> 32));
     Status = RtwSendH2c(Adapter, RTW_H2C_CAT_OUTSRC, RTW_H2C_CL_OUTSRC_RA, RTW_H2C_FUNC_OUTSRC_RA_MACIDCFG,
                         FALSE, Data, sizeof(Data));
     if (!NT_SUCCESS(Status))

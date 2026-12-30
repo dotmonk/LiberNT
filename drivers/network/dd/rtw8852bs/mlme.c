@@ -221,6 +221,38 @@ RtwBssHt40Offset(
 }
 
 static
+const UCHAR*
+RtwBssVhtCapabilities(
+    _In_ PRTW_BSS Bss)
+{
+    const UCHAR* Ie = RtwFindIe(Bss->Ies, Bss->IeLength, DOT11_IE_VHT_CAPABILITIES);
+
+    if (Bss->Channel <= 14 || !RtwBssHtMcs(Bss) || !Ie || Ie[1] < RTW_VHT_CAP_IE_LENGTH || (Ie[6] & 0x03) == 0x03)
+        return NULL;
+    return Ie;
+}
+
+static
+VOID
+RtwSetBssChannel(
+    _In_ PRTW_ADAPTER Adapter,
+    _In_ PRTW_BSS Bss)
+{
+    CHAR Offset = RtwBssHtMcs(Bss) ? RtwBssHt40Offset(Bss) : 0;
+    CHAR Offset80 = 0;
+    UCHAR Width = Offset ? RTW_WIDTH_40 : RTW_WIDTH_20;
+
+    if (RtwBssVhtCapabilities(Bss))
+        Offset80 = RtwVht80Offset(RtwFindIe(Bss->Ies, Bss->IeLength, DOT11_IE_VHT_OPERATION), Bss->Channel, Offset);
+    if (Offset80)
+    {
+        Offset = Offset80;
+        Width = RTW_WIDTH_80;
+    }
+    RtwSetChannel(Adapter, (UCHAR)Bss->Channel, Offset, Width);
+}
+
+static
 USHORT
 RtwRsnCapabilities(
     _In_ PRTW_BSS Bss)
@@ -1311,14 +1343,14 @@ RtwScanChannels(
 
     for (i = 0; i < RTL_NUMBER_OF(RtwChannels2G) && !Adapter->Halting; i++)
     {
-        RtwSetChannel(Adapter, RtwChannels2G[i], 0);
+        RtwSetChannel(Adapter, RtwChannels2G[i], 0, RTW_WIDTH_20);
         RtwSendProbeRequest(Adapter, Ssid);
         RtwSleep(RTW_SCAN_DWELL_MS);
     }
 
     for (i = 0; i < RTL_NUMBER_OF(RtwChannels5G) && !Adapter->Halting; i++)
     {
-        RtwSetChannel(Adapter, RtwChannels5G[i], 0);
+        RtwSetChannel(Adapter, RtwChannels5G[i], 0, RTW_WIDTH_20);
         if (!RtwPassiveChannel(RtwChannels5G[i]))
             RtwSendProbeRequest(Adapter, Ssid);
         RtwSleep(RtwPassiveChannel(RtwChannels5G[i]) ? RTW_SCAN_DWELL_MS + 30 : RTW_SCAN_DWELL_MS);
@@ -1678,7 +1710,7 @@ RtwAssociate(
     _In_ PRTW_BSS Bss)
 {
     UCHAR Frame[DOT11_HEADER_LENGTH + 4 + 2 + DOT11_SSID_MAX_LENGTH + 32 + 24 + 3 +
-                2 + RTW_HT_CAP_IE_LENGTH + 9];
+                2 + RTW_HT_CAP_IE_LENGTH + 2 + RTW_VHT_CAP_IE_LENGTH + 9];
     ULONG Length, BodyStart, Attempt, Comebacks = 0;
     USHORT Capability;
     USHORT HtMcs = RtwBssHtMcs(Bss);
@@ -1719,6 +1751,8 @@ RtwAssociate(
             Length += RtwAppendHtCapabilities(Frame + Length,
                                               Adapter->ChannelOffset ? RTW_HT_CAP_INFO_40 : RTW_HT_CAP_INFO_DEFAULT,
                                               RTW_HT_AMPDU_PARAMS_DEFAULT, HtMcs);
+            if (RtwBssVhtCapabilities(Bss))
+                Length += RtwAppendVhtCapabilities(Frame + Length);
             Length += RtwAppendWmmInfo(Frame + Length);
         }
 
@@ -1956,7 +1990,7 @@ RtwDoConnect(
 
     DPRINT1("RTW8852BS: joining %.*s on channel %lu rssi %ld\n", Bss->SsidLength, Bss->Ssid, Bss->Channel, Bss->Rssi);
 
-    RtwSetChannel(Adapter, (UCHAR)Bss->Channel, RtwBssHtMcs(Bss) ? RtwBssHt40Offset(Bss) : 0);
+    RtwSetBssChannel(Adapter, Bss);
     RtwVifSetLink(Adapter, Bss->Bssid, FALSE, 0, Bss->BeaconPeriod);
 
     NdisAcquireSpinLock(&Adapter->Lock);
@@ -2002,14 +2036,15 @@ RtwDoConnect(
 
         {
             USHORT HtMcs = RtwBssHtMcs(Bss);
+            const UCHAR* Vht = RtwBssVhtCapabilities(Bss);
 
             Adapter->HtEnabled = HtMcs != 0;
-            Adapter->LinkSpeedBps = Adapter->HtEnabled ? RTW_LINK_SPEED_HT_BPS : RTW_LINK_SPEED_BPS;
-            if (Adapter->ChannelOffset)
-                Adapter->LinkSpeedBps = RTW_LINK_SPEED_HT40_BPS;
-            Adapter->CurrentPhyType = Adapter->HtEnabled ? dot11_phy_type_ht : dot11_phy_type_erp;
+            Adapter->LinkSpeedBps = Adapter->HtEnabled ? RtwLinkSpeed(Vht != NULL, Adapter->ChannelWidth) :
+                                                         RTW_LINK_SPEED_BPS;
+            Adapter->CurrentPhyType = Vht ? dot11_phy_type_vht :
+                                      (Adapter->HtEnabled ? dot11_phy_type_ht : dot11_phy_type_erp);
             RtwVifSetLink(Adapter, Bss->Bssid, TRUE, Adapter->AssociationId, Bss->BeaconPeriod);
-            RtwVifSetRates(Adapter, RtwBssRateMask(Bss), HtMcs);
+            RtwVifSetRates(Adapter, RtwBssRateMask(Bss), HtMcs, Vht);
         }
         RtwSetRxFilter(Adapter, FALSE);
         RtwIndicateAssociationCompletion(Adapter, Bss->Bssid, DOT11_ASSOC_STATUS_SUCCESS);

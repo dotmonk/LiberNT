@@ -7,6 +7,7 @@
  */
 
 #include "rtw8852bs.h"
+#include "htie.h"
 #include "phyreg.h"
 
 #define NDEBUG
@@ -28,6 +29,7 @@
 #define RTW_RS_OFFSET                   4
 #define RTW_BW_20                       0
 #define RTW_BW_40                       1
+#define RTW_BW_80                       2
 #define RTW_REGD_WW                     0
 #define RTW_RU26                        0
 #define RTW_RU52                        1
@@ -288,26 +290,33 @@ RtwSetLimit(
     _In_ PRTW_ADAPTER Adapter,
     _In_ UCHAR Band,
     _In_ UCHAR Channel,
-    _In_ CHAR Offset)
+    _In_ CHAR Offset,
+    _In_ UCHAR Width)
 {
     CHAR Page[RTW_TXPWR_LMT_PAGE_SIZE];
-    UCHAR Center = Channel + Offset, Low = Offset ? Center - 2 : Channel;
+    UCHAR Center = Channel + Offset, Low = Center - 2 * ((1 << Width) - 1);
     ULONG Address = R_AX_PWR_LMT_TABLE0, i;
-    UCHAR Ntx, Bf;
+    UCHAR Ntx, Bf, Sub;
 
     for (Ntx = 0; Ntx < RTW_NTX_NUM; Ntx++)
     {
         RtlZeroMemory(Page, sizeof(Page));
         for (Bf = 0; Bf < RTW_BF_NUM; Bf++)
         {
-            Page[0 + Bf] = RtwReadLimit(Adapter, Band, RTW_BW_20, Ntx, RTW_RS_CCK, Bf, Low);
-            Page[2 + Bf] = RtwReadLimit(Adapter, Band, RTW_BW_40, Ntx, RTW_RS_CCK, Bf, Center);
-            Page[4 + Bf] = RtwReadLimit(Adapter, Band, RTW_BW_20, Ntx, RTW_RS_OFDM, Bf, Channel);
-            Page[6 + Bf] = RtwReadLimit(Adapter, Band, RTW_BW_20, Ntx, RTW_RS_MCS, Bf, Low);
-            if (Offset)
+            if (Width != RTW_WIDTH_80)
             {
-                Page[8 + Bf] = RtwReadLimit(Adapter, Band, RTW_BW_20, Ntx, RTW_RS_MCS, Bf, Center + 2);
-                Page[22 + Bf] = RtwReadLimit(Adapter, Band, RTW_BW_40, Ntx, RTW_RS_MCS, Bf, Center);
+                Page[0 + Bf] = RtwReadLimit(Adapter, Band, RTW_BW_20, Ntx, RTW_RS_CCK, Bf, Low);
+                Page[2 + Bf] = RtwReadLimit(Adapter, Band, RTW_BW_40, Ntx, RTW_RS_CCK, Bf, Center);
+            }
+            Page[4 + Bf] = RtwReadLimit(Adapter, Band, RTW_BW_20, Ntx, RTW_RS_OFDM, Bf, Channel);
+            for (Sub = 0; Sub < 1 << Width; Sub++)
+                Page[6 + 2 * Sub + Bf] = RtwReadLimit(Adapter, Band, RTW_BW_20, Ntx, RTW_RS_MCS, Bf, Low + 4 * Sub);
+            for (Sub = 0; Sub < (1 << Width) / 2; Sub++)
+                Page[22 + 2 * Sub + Bf] = RtwReadLimit(Adapter, Band, RTW_BW_40, Ntx, RTW_RS_MCS, Bf, Low + 2 + 8 * Sub);
+            if (Width == RTW_WIDTH_80)
+            {
+                Page[30 + Bf] = RtwReadLimit(Adapter, Band, RTW_BW_80, Ntx, RTW_RS_MCS, Bf, Center);
+                Page[36 + Bf] = min(Page[22 + Bf], Page[24 + Bf]);
             }
         }
         for (i = 0; i < sizeof(Page); i += 4, Address += 4)
@@ -321,24 +330,22 @@ RtwSetLimitRu(
     _In_ PRTW_ADAPTER Adapter,
     _In_ UCHAR Band,
     _In_ UCHAR Channel,
-    _In_ CHAR Offset)
+    _In_ CHAR Offset,
+    _In_ UCHAR Width)
 {
     CHAR Page[RTW_TXPWR_LMT_RU_PAGE_SIZE];
-    UCHAR Low = Offset < 0 ? Channel - 4 : Channel;
+    UCHAR Low = Channel + Offset - 2 * ((1 << Width) - 1);
     ULONG Address = R_AX_PWR_RU_LMT_TABLE0, i;
-    UCHAR Ntx;
+    UCHAR Ntx, Sub;
 
     for (Ntx = 0; Ntx < RTW_NTX_NUM; Ntx++)
     {
         RtlZeroMemory(Page, sizeof(Page));
-        Page[0] = RtwReadLimitRu(Adapter, Band, RTW_RU26, Ntx, Low);
-        Page[8] = RtwReadLimitRu(Adapter, Band, RTW_RU52, Ntx, Low);
-        Page[16] = RtwReadLimitRu(Adapter, Band, RTW_RU106, Ntx, Low);
-        if (Offset)
+        for (Sub = 0; Sub < 1 << Width; Sub++)
         {
-            Page[1] = RtwReadLimitRu(Adapter, Band, RTW_RU26, Ntx, Low + 4);
-            Page[9] = RtwReadLimitRu(Adapter, Band, RTW_RU52, Ntx, Low + 4);
-            Page[17] = RtwReadLimitRu(Adapter, Band, RTW_RU106, Ntx, Low + 4);
+            Page[Sub] = RtwReadLimitRu(Adapter, Band, RTW_RU26, Ntx, Low + 4 * Sub);
+            Page[8 + Sub] = RtwReadLimitRu(Adapter, Band, RTW_RU52, Ntx, Low + 4 * Sub);
+            Page[16 + Sub] = RtwReadLimitRu(Adapter, Band, RTW_RU106, Ntx, Low + 4 * Sub);
         }
         for (i = 0; i < sizeof(Page); i += 4, Address += 4)
             RtwWrite32(Adapter, Address, RtwPack4(Page + i));
@@ -383,15 +390,16 @@ VOID
 RtwSetTxPower(
     _In_ PRTW_ADAPTER Adapter,
     _In_ UCHAR Channel,
-    _In_ CHAR Offset)
+    _In_ CHAR Offset,
+    _In_ UCHAR Width)
 {
     UCHAR Band = Channel <= 14 ? RTW_BAND_2G : RTW_BAND_5G;
 
     RtwSetByRate(Adapter, Band);
     RtwSetOffset(Adapter, Band);
     RtwSetTxShape(Adapter, Band, Channel);
-    RtwSetLimit(Adapter, Band, Channel, Offset);
-    RtwSetLimitRu(Adapter, Band, Channel, Offset);
+    RtwSetLimit(Adapter, Band, Channel, Offset, Width);
+    RtwSetLimitRu(Adapter, Band, Channel, Offset, Width);
     RtwSetTxPowerReference(Adapter);
 }
 

@@ -970,11 +970,13 @@ VOID
 RtwSetChannelMac(
     _In_ PRTW_ADAPTER Adapter,
     _In_ UCHAR Channel,
-    _In_ CHAR Offset)
+    _In_ CHAR Offset,
+    _In_ UCHAR Width)
 {
     RtwWrite8(Adapter, R_AX_WMAC_RFMOD,
-              (RtwRead8(Adapter, R_AX_WMAC_RFMOD) & ~(UCHAR)B_AX_WMAC_RFMOD_MASK) | (Offset ? 1 : 0));
-    RtwWrite32(Adapter, R_AX_TX_SUB_CARRIER_VALUE, RtwPrimarySubchannel(Offset));
+              (RtwRead8(Adapter, R_AX_WMAC_RFMOD) & ~(UCHAR)B_AX_WMAC_RFMOD_MASK) | Width);
+    RtwWrite32(Adapter, R_AX_TX_SUB_CARRIER_VALUE,
+               RtwPrimarySubchannel(Offset) | ((ULONG)RtwPrimarySubchannel40(Offset, Width) << 4));
 
     if (Channel > 14)
         RtwWrite8(Adapter, R_AX_TXRATE_CHK,
@@ -1008,7 +1010,8 @@ VOID
 RtwSetChannelBb(
     _In_ PRTW_ADAPTER Adapter,
     _In_ UCHAR Channel,
-    _In_ CHAR Offset)
+    _In_ CHAR Offset,
+    _In_ UCHAR Width)
 {
     static const ULONG Barker[14] =
     {
@@ -1023,6 +1026,8 @@ RtwSetChannelBb(
     BOOLEAN Is2g = Channel <= 14;
     UCHAR Subband = RtwSubband(Channel);
     UCHAR Primary = RtwPrimarySubchannel(Offset);
+    BOOLEAN Edge = Width == RTW_WIDTH_40 || Primary >= RTW_SUBCHANNEL_UPPERMOST;
+    BOOLEAN Upper = (Primary & 1) != 0;
     ULONG RxPath;
 
     if (Is2g)
@@ -1064,11 +1069,11 @@ RtwSetChannelBb(
     RtwSetRxscRplComp(Adapter, Subband);
 
     RxPath = RtwBbRead32(Adapter, R_CHBW_MOD_V1, B_ANT_RX_SEG0);
-    RtwBbWrite32(Adapter, R_FC0_BW_V1, B_FC0_BW_SET, Primary ? 0x1 : 0x0);
+    RtwBbWrite32(Adapter, R_FC0_BW_V1, B_FC0_BW_SET, Width);
     RtwBbWrite32(Adapter, R_CHBW_MOD_V1, B_CHBW_MOD_SBW, 0x0);
     RtwBbWrite32(Adapter, R_CHBW_MOD_V1, B_CHBW_MOD_PRICH, Primary);
-    if (Primary)
-        RtwBbWrite32(Adapter, R_RXSC, B_RXSC_EN, Primary == RTW_SUBCHANNEL_UPPER ? 1 : 0);
+    if (Width == RTW_WIDTH_40)
+        RtwBbWrite32(Adapter, R_RXSC, B_RXSC_EN, Upper ? 1 : 0);
     RtwBbWrite32(Adapter, R_P0_RFMODE_ORI_RX, B_P0_RFMODE_ORI_RX_ALL, 0x333);
     RtwBbWrite32(Adapter, R_P1_RFMODE_ORI_RX, B_P1_RFMODE_ORI_RX_ALL, 0x333);
     RtwBbWrite32(Adapter, 0xC0EC, 0x6000, 0x0);
@@ -1096,18 +1101,18 @@ RtwSetChannelBb(
     }
 
     RtwBbWrite32(Adapter, R_MAC_PIN_SEL, B_CH_IDX_SEG0, RtwEncodeChannelIndex(Channel));
-    if (Primary)
+    if (Edge)
     {
         RtwBbWrite32(Adapter, R_PATH0_5MDET_V1, B_PATH0_5MDET_TH, 0x4);
-        RtwBbWrite32(Adapter, R_PATH0_5MDET_V1, B_PATH0_5MDET_SB2, Primary == RTW_SUBCHANNEL_UPPER ? 1 : 0);
-        RtwBbWrite32(Adapter, R_PATH0_5MDET_V1, B_PATH0_5MDET_SB0, Primary == RTW_SUBCHANNEL_LOWER ? 1 : 0);
+        RtwBbWrite32(Adapter, R_PATH0_5MDET_V1, B_PATH0_5MDET_SB2, Upper ? 1 : 0);
+        RtwBbWrite32(Adapter, R_PATH0_5MDET_V1, B_PATH0_5MDET_SB0, Upper ? 0 : 1);
         RtwBbWrite32(Adapter, R_PATH1_5MDET_V1, B_PATH1_5MDET_TH, 0x4);
-        RtwBbWrite32(Adapter, R_PATH1_5MDET_V1, B_PATH1_5MDET_SB2, Primary == RTW_SUBCHANNEL_UPPER ? 1 : 0);
-        RtwBbWrite32(Adapter, R_PATH1_5MDET_V1, B_PATH1_5MDET_SB0, Primary == RTW_SUBCHANNEL_LOWER ? 1 : 0);
+        RtwBbWrite32(Adapter, R_PATH1_5MDET_V1, B_PATH1_5MDET_SB2, Upper ? 1 : 0);
+        RtwBbWrite32(Adapter, R_PATH1_5MDET_V1, B_PATH1_5MDET_SB0, Upper ? 0 : 1);
     }
-    RtwBbWrite32(Adapter, R_PATH0_5MDET_V1, B_PATH0_5MDET_EN, Primary ? 0x1 : 0x0);
-    RtwBbWrite32(Adapter, R_PATH1_5MDET_V1, B_PATH1_5MDET_EN, Primary ? 0x1 : 0x0);
-    RtwBbWrite32(Adapter, R_ASSIGN_SBD_OPT_V1, B_ASSIGN_SBD_OPT_EN_V1, Primary ? 0x1 : 0x0);
+    RtwBbWrite32(Adapter, R_PATH0_5MDET_V1, B_PATH0_5MDET_EN, Edge ? 0x1 : 0x0);
+    RtwBbWrite32(Adapter, R_PATH1_5MDET_V1, B_PATH1_5MDET_EN, Edge ? 0x1 : 0x0);
+    RtwBbWrite32(Adapter, R_ASSIGN_SBD_OPT_V1, B_ASSIGN_SBD_OPT_EN_V1, Edge ? 0x1 : 0x0);
     RtwResetBbAll(Adapter);
 }
 
@@ -1216,9 +1221,10 @@ VOID
 RtwRfBandwidthSetting(
     _In_ PRTW_ADAPTER Adapter,
     _In_ UCHAR Path,
-    _In_ BOOLEAN Wide,
+    _In_ UCHAR Width,
     _In_ BOOLEAN Dav)
 {
+    static const UCHAR Bandwidths[] = { CFGCH_BW_20M, CFGCH_BW_40M, CFGCH_BW_80M };
     ULONG Address = Dav ? RR_CFGCH : RR_CFGCH_V1;
     ULONG Value;
 
@@ -1227,7 +1233,7 @@ RtwRfBandwidthSetting(
         return;
 
     Value &= ~RR_CFGCH_BW;
-    Value |= (Wide ? CFGCH_BW_40M : CFGCH_BW_20M) << RtwMaskShift(RR_CFGCH_BW);
+    Value |= (ULONG)Bandwidths[Width] << RtwMaskShift(RR_CFGCH_BW);
     Value &= ~(RR_CFGCH_POW_LCK | RR_CFGCH_TRX_AH | RR_CFGCH_BCN | RR_CFGCH_BW2) & RFREG_MASK;
     Value |= RR_CFGCH_BW2;
     RtwRfWrite(Adapter, Path, Address, RFREG_MASK, Value);
@@ -1238,8 +1244,9 @@ VOID
 RtwSetChannelRf(
     _In_ PRTW_ADAPTER Adapter,
     _In_ UCHAR Channel,
-    _In_ BOOLEAN Wide)
+    _In_ UCHAR Width)
 {
+    static const UCHAR Filters[] = { 0x1B, 0x13, 0x0B };
     UCHAR Path;
 
     RtwRfChannelSetting(Adapter, 0, Channel, TRUE);
@@ -1247,16 +1254,16 @@ RtwSetChannelRf(
     RtwRfChannelSetting(Adapter, 0, Channel, FALSE);
     RtwRfChannelSetting(Adapter, 1, Channel, FALSE);
 
-    RtwRfBandwidthSetting(Adapter, 0, Wide, TRUE);
-    RtwRfBandwidthSetting(Adapter, 1, Wide, TRUE);
-    RtwRfBandwidthSetting(Adapter, 0, Wide, FALSE);
-    RtwRfBandwidthSetting(Adapter, 1, Wide, FALSE);
+    RtwRfBandwidthSetting(Adapter, 0, Width, TRUE);
+    RtwRfBandwidthSetting(Adapter, 1, Width, TRUE);
+    RtwRfBandwidthSetting(Adapter, 0, Width, FALSE);
+    RtwRfBandwidthSetting(Adapter, 1, Width, FALSE);
 
     for (Path = 0; Path < 2; Path++)
     {
         RtwRfWrite(Adapter, Path, RR_LUTWE2, RR_LUTWE2_RTXBW, 0x1);
         RtwRfWrite(Adapter, Path, RR_LUTWA, RR_LUTWA_M2, 0x12);
-        RtwRfWrite(Adapter, Path, RR_LUTWD0, RR_LUTWD0_LB, Wide ? 0x13 : 0x1B);
+        RtwRfWrite(Adapter, Path, RR_LUTWD0, RR_LUTWD0_LB, Filters[Width]);
         RtwRfWrite(Adapter, Path, RR_LUTWE2, RR_LUTWE2_RTXBW, 0x0);
     }
 }
@@ -1310,16 +1317,18 @@ VOID
 RtwSetChannel(
     _In_ PRTW_ADAPTER Adapter,
     _In_ UCHAR Channel,
-    _In_ CHAR Offset)
+    _In_ CHAR Offset,
+    _In_ UCHAR Width)
 {
     RtwChannelHelp(Adapter, TRUE, Channel);
-    RtwSetChannelMac(Adapter, Channel, Offset);
-    RtwSetChannelBb(Adapter, Channel, Offset);
-    RtwSetChannelRf(Adapter, Channel + Offset, Offset != 0);
+    RtwSetChannelMac(Adapter, Channel, Offset, Width);
+    RtwSetChannelBb(Adapter, Channel, Offset, Width);
+    RtwSetChannelRf(Adapter, Channel + Offset, Width);
     RtwChannelHelp(Adapter, FALSE, Channel);
     Adapter->CurrentChannel = Channel;
     Adapter->ChannelOffset = Offset;
-    RtwSetTxPower(Adapter, Channel, Offset);
+    Adapter->ChannelWidth = Width;
+    RtwSetTxPower(Adapter, Channel, Offset, Width);
 }
 
 static
@@ -1438,7 +1447,7 @@ RtwPhyInit(
     RtwInitRfNctl(Adapter);
     RtwRfkInit(Adapter);
 
-    RtwSetChannel(Adapter, Channel, 0);
+    RtwSetChannel(Adapter, Channel, 0, RTW_WIDTH_20);
     RtwCfgTrxPath(Adapter, Channel);
 
     DPRINT("RTW8852BS: PHY ready, RFE %u xtal 0x%02x channel %u PD %08lx ADC %08lx RF18 %05lx/%05lx\n",

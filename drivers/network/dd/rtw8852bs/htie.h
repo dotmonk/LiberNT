@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT Realtek RTL8852BS Native 802.11 Miniport
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     HT Capabilities / WMM IE packing and RA mask bits
+ * PURPOSE:     HT and VHT element parsing, IE packing and RA mask bits
  * COPYRIGHT:   Copyright 2026 Magnus Weinberg <magnus.weinberg@gmail.com>
  */
 #ifndef _RTW8852BS_HTIE_H_
@@ -9,6 +9,8 @@
 
 #define DOT11_IE_HT_CAPABILITIES        45
 #define DOT11_IE_HT_OPERATION           61
+#define DOT11_IE_VHT_CAPABILITIES       191
+#define DOT11_IE_VHT_OPERATION          192
 #define DOT11_CAP_QOS                   0x0200
 #define RTW_HT_CAP_IE_LENGTH            26
 #define RTW_HT_OPERATION_IE_LENGTH      22
@@ -30,6 +32,24 @@
 #define RTW_RA_HT_2SS_SHIFT             24
 #define RTW_SUBCHANNEL_UPPER            1
 #define RTW_SUBCHANNEL_LOWER            2
+#define RTW_SUBCHANNEL_UPPERMOST        3
+#define RTW_SUBCHANNEL_40_UPPER         9
+#define RTW_SUBCHANNEL_40_LOWER         10
+#define RTW_WIDTH_20                    0
+#define RTW_WIDTH_40                    1
+#define RTW_WIDTH_80                    2
+#define RTW_VHT_CAP_IE_LENGTH           12
+#define RTW_VHT_OPERATION_IE_LENGTH     5
+#define RTW_VHT_CAP_RX_LDPC             0x00000010
+#define RTW_VHT_CAP_SGI_80              0x00000020
+#define RTW_VHT_CAP_RX_STBC_ONE         0x00000100
+#define RTW_VHT_CAP_MAX_AMPDU_1M        0x03800000
+#define RTW_VHT_CAP_INFO_DEFAULT        (RTW_VHT_CAP_RX_LDPC | \
+                                         RTW_VHT_CAP_SGI_80 | \
+                                         RTW_VHT_CAP_RX_STBC_ONE | \
+                                         RTW_VHT_CAP_MAX_AMPDU_1M)
+#define RTW_VHT_MCS_MAP_2SS             0xFFFA
+#define RTW_RA_MODE_VHT                 0x8
 
 static __inline
 CHAR
@@ -76,7 +96,76 @@ RtwPrimarySubchannel(
 {
     if (Offset == 0)
         return 0;
-    return Offset < 0 ? RTW_SUBCHANNEL_UPPER : RTW_SUBCHANNEL_LOWER;
+    return (UCHAR)(Offset < 0 ? -Offset / 2 : Offset / 2 + 1);
+}
+
+static __inline
+UCHAR
+RtwPrimarySubchannel40(
+    _In_ CHAR Offset,
+    _In_ UCHAR Width)
+{
+    if (Width != RTW_WIDTH_80)
+        return 0;
+    return Offset < 0 ? RTW_SUBCHANNEL_40_UPPER : RTW_SUBCHANNEL_40_LOWER;
+}
+
+static __inline
+CHAR
+RtwVht80Offset(
+    _In_reads_bytes_opt_(2 + RTW_VHT_OPERATION_IE_LENGTH) const UCHAR *Operation,
+    _In_ ULONG Channel,
+    _In_ CHAR Ht40Offset)
+{
+    static const UCHAR Centers[] = { 42, 58, 106, 122, 138, 155, 171 };
+    LONG Offset;
+    ULONG i;
+
+    if (!Ht40Offset || !Operation || Operation[1] < RTW_VHT_OPERATION_IE_LENGTH || Operation[2] != 1)
+        return 0;
+
+    for (i = 0; i < RTL_NUMBER_OF(Centers); i++)
+    {
+        Offset = (LONG)Centers[i] - (LONG)Channel;
+        if (Operation[3] == Centers[i] && (Offset == Ht40Offset - 4 || Offset == Ht40Offset + 4))
+            return (CHAR)Offset;
+    }
+    return 0;
+}
+
+static __inline
+ULONGLONG
+RtwVhtRaMask(
+    _In_ USHORT McsMap,
+    _In_ UCHAR Width)
+{
+    ULONGLONG Mask = 0;
+    ULONG Stream, Support, Highest;
+
+    for (Stream = 0; Stream < 2; Stream++)
+    {
+        Support = (McsMap >> (Stream * 2)) & 3;
+        if (Support == 3)
+            continue;
+        Highest = 7 + Support;
+        if (Width == RTW_WIDTH_20 && Highest == 9)
+            Highest = 8;
+        Mask |= ((1ULL << (Highest + 1)) - 1) << (Stream ? RTW_RA_HT_2SS_SHIFT : RTW_RA_HT_1SS_SHIFT);
+    }
+    return Mask;
+}
+
+static __inline
+ULONGLONG
+RtwLinkSpeed(
+    _In_ BOOLEAN Vht,
+    _In_ UCHAR Width)
+{
+    if (Width == RTW_WIDTH_80)
+        return 866700000ULL;
+    if (Width == RTW_WIDTH_40)
+        return Vht ? 400000000ULL : 300000000ULL;
+    return Vht ? 173300000ULL : 144400000ULL;
 }
 
 static __inline
@@ -109,6 +198,28 @@ RtwAppendHtCapabilities(
         Out[i] = 0;
     Out[17] = 0x01;
     return 2 + RTW_HT_CAP_IE_LENGTH;
+}
+
+static __inline
+ULONG
+RtwAppendVhtCapabilities(
+    _Out_writes_bytes_(2 + RTW_VHT_CAP_IE_LENGTH) PUCHAR Out)
+{
+    Out[0] = DOT11_IE_VHT_CAPABILITIES;
+    Out[1] = RTW_VHT_CAP_IE_LENGTH;
+    Out[2] = (UCHAR)RTW_VHT_CAP_INFO_DEFAULT;
+    Out[3] = (UCHAR)(RTW_VHT_CAP_INFO_DEFAULT >> 8);
+    Out[4] = (UCHAR)(RTW_VHT_CAP_INFO_DEFAULT >> 16);
+    Out[5] = (UCHAR)(RTW_VHT_CAP_INFO_DEFAULT >> 24);
+    Out[6] = (UCHAR)RTW_VHT_MCS_MAP_2SS;
+    Out[7] = (UCHAR)(RTW_VHT_MCS_MAP_2SS >> 8);
+    Out[8] = 0;
+    Out[9] = 0;
+    Out[10] = (UCHAR)RTW_VHT_MCS_MAP_2SS;
+    Out[11] = (UCHAR)(RTW_VHT_MCS_MAP_2SS >> 8);
+    Out[12] = 0;
+    Out[13] = 0;
+    return 2 + RTW_VHT_CAP_IE_LENGTH;
 }
 
 static __inline

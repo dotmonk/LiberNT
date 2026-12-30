@@ -194,18 +194,19 @@ RtwDot11Query(
         case OID_DOT11_SUPPORTED_PHY_TYPES:
         {
             /* FIXME: the OID's payload is DOT11_SUPPORTED_PHY_TYPES, which has no NDIS header */
-            UCHAR Buffer[FIELD_OFFSET(DOT11_PHY_TYPE_LIST, dot11PhyType) + 3 * sizeof(DOT11_PHY_TYPE)];
+            UCHAR Buffer[FIELD_OFFSET(DOT11_PHY_TYPE_LIST, dot11PhyType) + 4 * sizeof(DOT11_PHY_TYPE)];
             PDOT11_PHY_TYPE_LIST List = (PDOT11_PHY_TYPE_LIST)Buffer;
 
             RtlZeroMemory(Buffer, sizeof(Buffer));
             List->Header.Type = NDIS_OBJECT_TYPE_DEFAULT;
             List->Header.Revision = DOT11_PHY_TYPE_LIST_REVISION_1;
             List->Header.Size = sizeof(DOT11_PHY_TYPE_LIST);
-            List->uNumOfEntries = 3;
+            List->uNumOfEntries = 4;
             List->uTotalNumOfEntries = List->uNumOfEntries;
             List->dot11PhyType[0] = dot11_phy_type_erp;
             List->dot11PhyType[1] = dot11_phy_type_ofdm;
             List->dot11PhyType[2] = dot11_phy_type_ht;
+            List->dot11PhyType[3] = dot11_phy_type_vht;
             return RtwQueryBuffer(Request,
                                  Buffer,
                                  FIELD_OFFSET(DOT11_PHY_TYPE_LIST, dot11PhyType) + List->uNumOfEntries * sizeof(DOT11_PHY_TYPE));
