@@ -22,6 +22,7 @@
 C_ASSERT(RTW_PCI_RX_BUFFER_STRIDE % 64 == 0 && RTW_PCI_RX_BUFFER_STRIDE >= RTW_PCI_RX_BUFFER_SIZE);
 C_ASSERT(RTW_PCI_TX_SLOT_SIZE % 64 == 0 && RTW_PCI_TX_WD_SPACE % 64 == 0);
 #define RTW_PCI_TX_POLL_US               100000
+#define RTW_PCI_TX_RELEASE_TIMEOUT       (1500ULL * 1000 * 10)
 #define RTW_PCI_LBC_TIMER_2MS            8
 #define RTW_PCI_TX_BURST_2048B           7
 #define RTW_PCI_RX_BURST_128B            3
@@ -285,6 +286,7 @@ RtwPciOpen(
     KeInitializeMutex(&Adapter->IoLock, 0);
     ExInitializeFastMutex(&Adapter->TxLock);
     KeInitializeSpinLock(&Adapter->PciReleaseLock);
+    KeInitializeEvent(&Adapter->PciReleaseEvent, SynchronizationEvent, FALSE);
 
     Adapter->TxBuffer = RtwAllocate(RTW_TX_BUFFER_SIZE);
     if (!Adapter->TxBuffer)
@@ -505,7 +507,7 @@ RtwPciProcessReleases(
         if (Index < RTW_PCI_CH12_RING && Sequence < Adapter->PciTx[Index].Length)
         {
             InterlockedAnd((volatile LONG *)&Adapter->PciTx[Index].Busy, ~(LONG)(1UL << Sequence));
-            KeSetEvent(&Adapter->WorkerEvent, IO_NETWORK_INCREMENT, FALSE);
+            KeSetEvent(&Adapter->PciReleaseEvent, IO_NETWORK_INCREMENT, FALSE);
         }
     }
 }
@@ -535,8 +537,9 @@ RtwPciWritePacket(
     _In_ ULONG Length)
 {
     PRTW_PCI_RING Ring;
-    ULONG Index, Slot, Header, Elapsed;
-    ULONGLONG WdAddress;
+    LARGE_INTEGER Timeout;
+    ULONG Index, Slot, Header;
+    ULONGLONG WdAddress, Start;
     PUCHAR Wd;
 
     for (Index = 0; Index < RTW_PCI_TX_RINGS; Index++)
@@ -564,15 +567,18 @@ RtwPciWritePacket(
         return STATUS_INVALID_PARAMETER;
 
     Slot = Ring->Wp;
-    for (Elapsed = 0; Ring->Busy & (1UL << Slot); Elapsed += 1000)
+    Start = KeQueryInterruptTime();
+    Timeout.QuadPart = -10LL * 1000;
+    while (Ring->Busy & (1UL << Slot))
     {
-        if (Adapter->IoError || Elapsed >= RTW_PCI_TX_POLL_US)
+        if (Adapter->IoError || KeQueryInterruptTime() - Start >= RTW_PCI_TX_RELEASE_TIMEOUT)
         {
             DPRINT1("RTW8852BE: no release for channel %u slot %lu, busy %08lx\n", Channel, Slot, Ring->Busy);
             return STATUS_DEVICE_BUSY;
         }
         RtwPciServiceReleases(Adapter);
-        RtwSleep(1);
+        if (Ring->Busy & (1UL << Slot))
+            KeWaitForSingleObject(&Adapter->PciReleaseEvent, Executive, KernelMode, FALSE, &Timeout);
     }
 
     Wd = Ring->Buffers + Slot * RTW_PCI_TX_SLOT_SIZE;

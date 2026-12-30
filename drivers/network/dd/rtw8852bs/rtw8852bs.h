@@ -218,6 +218,7 @@ typedef struct _RTW_ADAPTER
     RTW_PCI_RING PciTx[RTW_PCI_TX_RINGS];
     RTW_PCI_RING PciRx[RTW_PCI_RX_RINGS];
     KSPIN_LOCK PciReleaseLock;
+    KEVENT PciReleaseEvent;
     NDIS_HANDLE InterruptHandle;
     KEVENT PciRxEvent;
     PKTHREAD PciTxThread;
