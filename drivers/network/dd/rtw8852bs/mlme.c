@@ -201,6 +201,16 @@ RtwBssHtMcs(
 }
 
 static
+CHAR
+RtwBssHt40Offset(
+    _In_ PRTW_BSS Bss)
+{
+    return RtwHt40Offset(RtwFindIe(Bss->Ies, Bss->IeLength, DOT11_IE_HT_CAPABILITIES),
+                         RtwFindIe(Bss->Ies, Bss->IeLength, DOT11_IE_HT_OPERATION),
+                         Bss->Channel);
+}
+
+static
 USHORT
 RtwRsnCapabilities(
     _In_ PRTW_BSS Bss)
@@ -1268,14 +1278,14 @@ RtwScanChannels(
 
     for (i = 0; i < RTL_NUMBER_OF(RtwChannels2G) && !Adapter->Halting; i++)
     {
-        RtwSetChannel(Adapter, RtwChannels2G[i]);
+        RtwSetChannel(Adapter, RtwChannels2G[i], 0);
         RtwSendProbeRequest(Adapter, Ssid);
         RtwSleep(RTW_SCAN_DWELL_MS);
     }
 
     for (i = 0; i < RTL_NUMBER_OF(RtwChannels5G) && !Adapter->Halting; i++)
     {
-        RtwSetChannel(Adapter, RtwChannels5G[i]);
+        RtwSetChannel(Adapter, RtwChannels5G[i], 0);
         if (!RtwPassiveChannel(RtwChannels5G[i]))
             RtwSendProbeRequest(Adapter, Ssid);
         RtwSleep(RtwPassiveChannel(RtwChannels5G[i]) ? RTW_SCAN_DWELL_MS + 30 : RTW_SCAN_DWELL_MS);
@@ -1673,7 +1683,8 @@ RtwAssociate(
         }
         if (HtMcs)
         {
-            Length += RtwAppendHtCapabilities(Frame + Length, RTW_HT_CAP_INFO_DEFAULT,
+            Length += RtwAppendHtCapabilities(Frame + Length,
+                                              Adapter->ChannelOffset ? RTW_HT_CAP_INFO_40 : RTW_HT_CAP_INFO_DEFAULT,
                                               RTW_HT_AMPDU_PARAMS_DEFAULT, HtMcs);
             Length += RtwAppendWmmInfo(Frame + Length);
         }
@@ -1911,7 +1922,7 @@ RtwDoConnect(
 
     DPRINT1("RTW8852BS: joining %.*s on channel %lu rssi %ld\n", Bss->SsidLength, Bss->Ssid, Bss->Channel, Bss->Rssi);
 
-    RtwSetChannel(Adapter, (UCHAR)Bss->Channel);
+    RtwSetChannel(Adapter, (UCHAR)Bss->Channel, RtwBssHtMcs(Bss) ? RtwBssHt40Offset(Bss) : 0);
     RtwVifSetLink(Adapter, Bss->Bssid, FALSE, 0, Bss->BeaconPeriod);
 
     NdisAcquireSpinLock(&Adapter->Lock);
@@ -1959,6 +1970,8 @@ RtwDoConnect(
 
             Adapter->HtEnabled = HtMcs != 0;
             Adapter->LinkSpeedBps = Adapter->HtEnabled ? RTW_LINK_SPEED_HT_BPS : RTW_LINK_SPEED_BPS;
+            if (Adapter->ChannelOffset)
+                Adapter->LinkSpeedBps = RTW_LINK_SPEED_HT40_BPS;
             Adapter->CurrentPhyType = Adapter->HtEnabled ? dot11_phy_type_ht : dot11_phy_type_erp;
             RtwVifSetLink(Adapter, Bss->Bssid, TRUE, Adapter->AssociationId, Bss->BeaconPeriod);
             RtwVifSetRates(Adapter, RtwBssRateMask(Bss), HtMcs);

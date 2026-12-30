@@ -122,6 +122,7 @@
 #define RTW_RATE_MASK_OFDM              0xFF0
 #define DOT11_IE_VENDOR                 221
 #define RTW_LINK_SPEED_HT_BPS           144400000ULL
+#define RTW_LINK_SPEED_HT40_BPS         300000000ULL
 
 #define RTW_BB_GAIN_BANDS               8
 #define RTW_LNA_GAIN_NUM                7
@@ -261,6 +262,7 @@ typedef struct _RTW_ADAPTER
     CHAR GainOffsetBase;
     CHAR RssiBase;
     UCHAR CurrentChannel;
+    CHAR ChannelOffset;
     RTW_BB_GAIN BbGain;
 
     UCHAR PermanentAddress[RTW_ADDRESS_LENGTH];
@@ -618,7 +620,8 @@ RtwPhyInit(
 VOID
 RtwSetChannel(
     _In_ PRTW_ADAPTER Adapter,
-    _In_ UCHAR Channel);
+    _In_ UCHAR Channel,
+    _In_ CHAR Offset);
 
 VOID
 RtwRfkInit(
@@ -647,7 +650,8 @@ RtwFindTxPowerElement(
 VOID
 RtwSetTxPower(
     _In_ PRTW_ADAPTER Adapter,
-    _In_ UCHAR Channel);
+    _In_ UCHAR Channel,
+    _In_ CHAR Offset);
 
 VOID
 RtwPowerTrim(

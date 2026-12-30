@@ -89,6 +89,14 @@ START_TEST(TxRts)
 
 START_TEST(HtIe)
 {
+    static const struct { UCHAR Primary; UCHAR Info; CHAR Offset; } Ht40[] =
+    {
+        { 36, 0x05, 2 }, { 40, 0x07, -2 }, { 60, 0x05, 2 }, { 64, 0x07, -2 }, { 100, 0x05, 2 },
+        { 140, 0x05, 2 }, { 144, 0x07, -2 }, { 149, 0x05, 2 }, { 153, 0x07, -2 }, { 161, 0x07, -2 },
+        { 36, 0x01, 0 }, { 36, 0x04, 0 }, { 36, 0x06, 0 }, { 36, 0x07, 0 }, { 40, 0x05, 0 }, { 64, 0x05, 0 },
+        { 144, 0x05, 0 }, { 149, 0x07, 0 }, { 165, 0x07, 0 }, { 1, 0x05, 0 }, { 6, 0x07, 0 }, { 11, 0x07, 0 },
+    };
+    UCHAR Operation[2 + RTW_HT_OPERATION_IE_LENGTH] = { DOT11_IE_HT_OPERATION, RTW_HT_OPERATION_IE_LENGTH };
     UCHAR Ie[2 + RTW_HT_CAP_IE_LENGTH];
     UCHAR Wmm[9];
     ULONG Length;
@@ -113,6 +121,33 @@ START_TEST(HtIe)
         ok_int(Ie[i], 0);
     for (i = 18; i < Length; i++)
         ok_int(Ie[i], 0);
+
+    Length = RtwAppendHtCapabilities(Ie, RTW_HT_CAP_INFO_40, RTW_HT_AMPDU_PARAMS_DEFAULT, RTW_HT_MCS_2SS);
+    ok_int(Length, 2 + RTW_HT_CAP_IE_LENGTH);
+    ok_hex(Ie[2] | (Ie[3] << 8), 0x016E);
+
+    for (i = 0; i < RTL_NUMBER_OF(Ht40); i++)
+    {
+        Operation[2] = Ht40[i].Primary;
+        Operation[3] = Ht40[i].Info;
+        ok(RtwHt40Offset(Ie, Operation, Ht40[i].Primary) == Ht40[i].Offset, "channel %u info %x: offset %d\n",
+           Ht40[i].Primary, Ht40[i].Info, RtwHt40Offset(Ie, Operation, Ht40[i].Primary));
+    }
+
+    Operation[2] = 36;
+    Operation[3] = 0x05;
+    ok_int(RtwHt40Offset(Ie, Operation, 40), 0);
+    ok_int(RtwHt40Offset(NULL, Operation, 36), 0);
+    ok_int(RtwHt40Offset(Ie, NULL, 36), 0);
+    Operation[1] = RTW_HT_OPERATION_IE_LENGTH - 1;
+    ok_int(RtwHt40Offset(Ie, Operation, 36), 0);
+    Operation[1] = RTW_HT_OPERATION_IE_LENGTH;
+    Ie[2] &= ~RTW_HT_CAP_WIDTH_40;
+    ok_int(RtwHt40Offset(Ie, Operation, 36), 0);
+
+    ok_int(RtwPrimarySubchannel(0), 0);
+    ok_int(RtwPrimarySubchannel(2), RTW_SUBCHANNEL_LOWER);
+    ok_int(RtwPrimarySubchannel(-2), RTW_SUBCHANNEL_UPPER);
 
     Length = RtwAppendWmmInfo(Wmm);
     ok_int(Length, 9);

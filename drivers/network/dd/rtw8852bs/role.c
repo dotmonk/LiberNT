@@ -52,7 +52,10 @@
 #define RTW_RA_MODE_OFDM                RTW_BIT(1)
 #define RTW_RA_MASK_SUBCCK              0x5
 #define RTW_H2C_RA_W0_MODE_SHIFT        1
+#define RTW_H2C_RA_W0_BW_SHIFT          6
 #define RTW_H2C_RA_W0_MACID_SHIFT       8
+#define RTW_RA_BW_20                    0
+#define RTW_RA_BW_40                    1
 #define RTW_H2C_RA_W0_UPD_ALL           RTW_BIT(20)
 C_ASSERT(RTW_RA_MODE_HT == RTW_BIT(2));
 
@@ -480,6 +483,7 @@ RtwVifSetRates(
     RtlZeroMemory(Data, sizeof(Data));
     RtwPutLe32(Data,
                (Mode << RTW_H2C_RA_W0_MODE_SHIFT) |
+               ((ULONG)(Adapter->ChannelOffset ? RTW_RA_BW_40 : RTW_RA_BW_20) << RTW_H2C_RA_W0_BW_SHIFT) |
                ((ULONG)RTW_MACID << RTW_H2C_RA_W0_MACID_SHIFT) |
                RTW_H2C_RA_W0_UPD_ALL);
     RtwPutLe32(Data + 4, Mask);

@@ -287,9 +287,11 @@ VOID
 RtwSetLimit(
     _In_ PRTW_ADAPTER Adapter,
     _In_ UCHAR Band,
-    _In_ UCHAR Channel)
+    _In_ UCHAR Channel,
+    _In_ CHAR Offset)
 {
     CHAR Page[RTW_TXPWR_LMT_PAGE_SIZE];
+    UCHAR Center = Channel + Offset, Low = Offset ? Center - 2 : Channel;
     ULONG Address = R_AX_PWR_LMT_TABLE0, i;
     UCHAR Ntx, Bf;
 
@@ -298,10 +300,15 @@ RtwSetLimit(
         RtlZeroMemory(Page, sizeof(Page));
         for (Bf = 0; Bf < RTW_BF_NUM; Bf++)
         {
-            Page[0 + Bf] = RtwReadLimit(Adapter, Band, RTW_BW_20, Ntx, RTW_RS_CCK, Bf, Channel);
-            Page[2 + Bf] = RtwReadLimit(Adapter, Band, RTW_BW_40, Ntx, RTW_RS_CCK, Bf, Channel);
+            Page[0 + Bf] = RtwReadLimit(Adapter, Band, RTW_BW_20, Ntx, RTW_RS_CCK, Bf, Low);
+            Page[2 + Bf] = RtwReadLimit(Adapter, Band, RTW_BW_40, Ntx, RTW_RS_CCK, Bf, Center);
             Page[4 + Bf] = RtwReadLimit(Adapter, Band, RTW_BW_20, Ntx, RTW_RS_OFDM, Bf, Channel);
-            Page[6 + Bf] = RtwReadLimit(Adapter, Band, RTW_BW_20, Ntx, RTW_RS_MCS, Bf, Channel);
+            Page[6 + Bf] = RtwReadLimit(Adapter, Band, RTW_BW_20, Ntx, RTW_RS_MCS, Bf, Low);
+            if (Offset)
+            {
+                Page[8 + Bf] = RtwReadLimit(Adapter, Band, RTW_BW_20, Ntx, RTW_RS_MCS, Bf, Center + 2);
+                Page[22 + Bf] = RtwReadLimit(Adapter, Band, RTW_BW_40, Ntx, RTW_RS_MCS, Bf, Center);
+            }
         }
         for (i = 0; i < sizeof(Page); i += 4, Address += 4)
             RtwWrite32(Adapter, Address, RtwPack4(Page + i));
@@ -313,18 +320,26 @@ VOID
 RtwSetLimitRu(
     _In_ PRTW_ADAPTER Adapter,
     _In_ UCHAR Band,
-    _In_ UCHAR Channel)
+    _In_ UCHAR Channel,
+    _In_ CHAR Offset)
 {
     CHAR Page[RTW_TXPWR_LMT_RU_PAGE_SIZE];
+    UCHAR Low = Offset < 0 ? Channel - 4 : Channel;
     ULONG Address = R_AX_PWR_RU_LMT_TABLE0, i;
     UCHAR Ntx;
 
     for (Ntx = 0; Ntx < RTW_NTX_NUM; Ntx++)
     {
         RtlZeroMemory(Page, sizeof(Page));
-        Page[0] = RtwReadLimitRu(Adapter, Band, RTW_RU26, Ntx, Channel);
-        Page[8] = RtwReadLimitRu(Adapter, Band, RTW_RU52, Ntx, Channel);
-        Page[16] = RtwReadLimitRu(Adapter, Band, RTW_RU106, Ntx, Channel);
+        Page[0] = RtwReadLimitRu(Adapter, Band, RTW_RU26, Ntx, Low);
+        Page[8] = RtwReadLimitRu(Adapter, Band, RTW_RU52, Ntx, Low);
+        Page[16] = RtwReadLimitRu(Adapter, Band, RTW_RU106, Ntx, Low);
+        if (Offset)
+        {
+            Page[1] = RtwReadLimitRu(Adapter, Band, RTW_RU26, Ntx, Low + 4);
+            Page[9] = RtwReadLimitRu(Adapter, Band, RTW_RU52, Ntx, Low + 4);
+            Page[17] = RtwReadLimitRu(Adapter, Band, RTW_RU106, Ntx, Low + 4);
+        }
         for (i = 0; i < sizeof(Page); i += 4, Address += 4)
             RtwWrite32(Adapter, Address, RtwPack4(Page + i));
     }
@@ -367,15 +382,16 @@ RtwSetTxPowerReference(
 VOID
 RtwSetTxPower(
     _In_ PRTW_ADAPTER Adapter,
-    _In_ UCHAR Channel)
+    _In_ UCHAR Channel,
+    _In_ CHAR Offset)
 {
     UCHAR Band = Channel <= 14 ? RTW_BAND_2G : RTW_BAND_5G;
 
     RtwSetByRate(Adapter, Band);
     RtwSetOffset(Adapter, Band);
     RtwSetTxShape(Adapter, Band, Channel);
-    RtwSetLimit(Adapter, Band, Channel);
-    RtwSetLimitRu(Adapter, Band, Channel);
+    RtwSetLimit(Adapter, Band, Channel, Offset);
+    RtwSetLimitRu(Adapter, Band, Channel, Offset);
     RtwSetTxPowerReference(Adapter);
 }
 

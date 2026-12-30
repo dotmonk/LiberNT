@@ -219,8 +219,8 @@ RtwSetAttributes(
     General.MediaType = NdisMediumNative802_11;
     General.PhysicalMediumType = NdisPhysicalMediumNative802_11;
     General.MtuSize = RTW_MTU_SIZE;
-    General.MaxXmitLinkSpeed = RTW_LINK_SPEED_HT_BPS;
-    General.MaxRcvLinkSpeed = RTW_LINK_SPEED_HT_BPS;
+    General.MaxXmitLinkSpeed = RTW_LINK_SPEED_HT40_BPS;
+    General.MaxRcvLinkSpeed = RTW_LINK_SPEED_HT40_BPS;
     General.XmitLinkSpeed = NDIS_LINK_SPEED_UNKNOWN;
     General.RcvLinkSpeed = NDIS_LINK_SPEED_UNKNOWN;
     General.MediaConnectState = MediaConnectStateDisconnected;
