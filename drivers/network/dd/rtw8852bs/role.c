@@ -19,7 +19,6 @@
 #define RTW_SELF_ROLE_CLIENT            0
 #define RTW_WIFI_ROLE_STATION           1
 #define RTW_ROLE_CREATE                 0
-#define RTW_ADDR_CAM_SEC_NORMAL         2
 #define RTW_ADDR_CAM_ENTRY_SIZE         0x40
 #define RTW_BSSID_CAM_ENTRY_SIZE        0x08
 #define RTW_BSSID_MATCH_ALL             0x3F
@@ -38,6 +37,8 @@
 #define RTW_H2C_FUNC_CCTLINFO_UD        2
 #define RTW_H2C_CL_MAC_ADDR_CAM_UPDATE  6
 #define RTW_H2C_FUNC_ADDR_CAM_UPD       0
+#define RTW_H2C_CL_MAC_SEC_CAM          10
+#define RTW_H2C_FUNC_SEC_CAM_UPD        1
 #define RTW_H2C_CL_MAC_MEDIA_RPT        8
 #define RTW_H2C_FUNC_JOININFO           0
 #define RTW_H2C_FUNC_FWROLE_MAINTAIN    4
@@ -313,6 +314,7 @@ RtwSendAddressCam(
     Words[8] = RTW_MACID | ((ULONG)RTW_PORT << 8) | ((ULONG)RTW_PORT << 11);
     Words[9] = (Adapter->NetType == RTW_NET_TYPE_INFRA ? (Adapter->Aid & 0xFFF) : 0) |
                ((ULONG)RTW_ADDR_CAM_SEC_NORMAL << 16);
+    Words[10] = RtwAddressCamKeys(Adapter->HwKeySlot);
     Words[12] = 0 | (0 << 8) | ((ULONG)RTW_BSSID_CAM_ENTRY_SIZE << 16);
     Words[13] = RTW_BIT(0) |
                 ((ULONG)RTW_BSSID_MATCH_ALL << 2) |
@@ -325,6 +327,54 @@ RtwSendAddressCam(
 
     return RtwSendH2c(Adapter, RTW_H2C_CAT_MAC, RTW_H2C_CL_MAC_ADDR_CAM_UPDATE, RTW_H2C_FUNC_ADDR_CAM_UPD,
                       TRUE, Data, sizeof(Data));
+}
+
+NTSTATUS
+RtwVifUpdateKey(
+    _In_ PRTW_ADAPTER Adapter)
+{
+    ULONG Words[RTW_SEC_CAM_WORDS];
+    UCHAR Data[sizeof(Words)], Tk[16];
+    NTSTATUS Status = STATUS_SUCCESS;
+    UCHAR Slot = RTW_HW_KEY_NONE;
+    ULONG Generation, i;
+
+    NdisAcquireSpinLock(&Adapter->Lock);
+    Generation = Adapter->PairwiseGeneration;
+    if (Adapter->SoftwareCrypto && Adapter->MgmtKeyValid)
+    {
+        Slot = RtwHwKeySlot(Generation);
+        RtlCopyMemory(Tk, Adapter->MgmtTk, sizeof(Tk));
+    }
+    NdisReleaseSpinLock(&Adapter->Lock);
+
+    if (Slot != RTW_HW_KEY_NONE)
+    {
+        RtwBuildSecCam(Words, Slot, Tk);
+        for (i = 0; i < RTL_NUMBER_OF(Words); i++)
+            RtwPutLe32(Data + i * 4, Words[i]);
+        Status = RtwSendH2c(Adapter, RTW_H2C_CAT_MAC, RTW_H2C_CL_MAC_SEC_CAM, RTW_H2C_FUNC_SEC_CAM_UPD,
+                            TRUE, Data, sizeof(Data));
+        RtlSecureZeroMemory(Tk, sizeof(Tk));
+        RtlSecureZeroMemory(Words, sizeof(Words));
+        RtlSecureZeroMemory(Data, sizeof(Data));
+        if (!NT_SUCCESS(Status))
+            Slot = RTW_HW_KEY_NONE;
+    }
+
+    NdisAcquireSpinLock(&Adapter->Lock);
+    if (Slot != RTW_HW_KEY_NONE)
+        Adapter->HwKeyGeneration[Slot] = Generation;
+    Adapter->HwKeySlot = Slot;
+    NdisReleaseSpinLock(&Adapter->Lock);
+
+    if (NT_SUCCESS(Status))
+        Status = RtwSendAddressCam(Adapter);
+    else
+        RtwSendAddressCam(Adapter);
+    if (!NT_SUCCESS(Status))
+        DPRINT1("RTW8852BS: hardware key setup failed 0x%08lx, decrypting in software\n", Status);
+    return Status;
 }
 
 NTSTATUS

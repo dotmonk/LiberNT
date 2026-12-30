@@ -150,12 +150,45 @@ RtwSoftwareDecrypt(
 }
 
 static
+BOOLEAN
+RtwAcceptHardwareDecrypt(
+    _In_ PRTW_ADAPTER Adapter,
+    _Inout_updates_bytes_(*Length) PUCHAR Frame,
+    _Inout_ PULONG Length,
+    _In_ UCHAR KeySlot,
+    _Out_ PULONG KeyGeneration,
+    _Out_ PULONGLONG PacketNumber)
+{
+    ULONG HeaderLength = RtwFrameHeaderLength(Frame, *Length);
+    PUCHAR Body = Frame + HeaderLength;
+
+    *KeyGeneration = 0;
+    *PacketNumber = 0;
+    if (*Length < HeaderLength + RSNA_CCMP_HDR_LEN + RSNA_CCMP_MIC_LEN)
+        return FALSE;
+
+    NdisAcquireSpinLock(&Adapter->Lock);
+    if (Adapter->SoftwareCrypto && Adapter->MgmtKeyValid)
+        *KeyGeneration = Adapter->HwKeyGeneration[KeySlot];
+    NdisReleaseSpinLock(&Adapter->Lock);
+    if (*KeyGeneration == 0)
+        return FALSE;
+
+    *PacketNumber = RtwCcmpPacketNumber(Body);
+    *Length -= RSNA_CCMP_HDR_LEN + RSNA_CCMP_MIC_LEN;
+    RtlMoveMemory(Body, Body + RSNA_CCMP_HDR_LEN, *Length - HeaderLength);
+    Frame[1] &= ~DOT11_FC1_PROTECTED;
+    return TRUE;
+}
+
+static
 VOID
 RtwHandleWifiFrame(
     _In_ PRTW_ADAPTER Adapter,
     _Inout_updates_bytes_(Length) PUCHAR Frame,
     _In_ ULONG Length,
     _In_ BOOLEAN CrcError,
+    _In_ UCHAR KeySlot,
     _In_ ULONG Rate)
 {
     LONG Rssi = RTW_DEFAULT_RSSI;
@@ -178,8 +211,15 @@ RtwHandleWifiFrame(
         case DOT11_FC0_TYPE_DATA:
             if (Frame[1] & DOT11_FC1_PROTECTED)
             {
-                if (!RtwSoftwareDecrypt(Adapter, Frame, &Length, &KeyGeneration, &PacketNumber))
+                if (KeySlot != RTW_HW_KEY_NONE && !(Frame[4] & 0x01))
+                {
+                    if (!RtwAcceptHardwareDecrypt(Adapter, Frame, &Length, KeySlot, &KeyGeneration, &PacketNumber))
+                        break;
+                }
+                else if (!RtwSoftwareDecrypt(Adapter, Frame, &Length, &KeyGeneration, &PacketNumber))
+                {
                     break;
+                }
             }
             RtwReceiveData(Adapter, Frame, Length, Rssi, Rate, KeyGeneration, PacketNumber);
             break;
@@ -249,7 +289,7 @@ RtwProcessRxBuffer(
     _Inout_updates_bytes_(Length) PUCHAR Buffer,
     _In_ ULONG Length)
 {
-    ULONG Offset = 0, Word0, Word1, Word3, PacketLength, DescLength, DrvInfo, Type, PayloadOffset, PpduCount;
+    ULONG Offset = 0, Word0, Word1, Word3, Word5, PacketLength, DescLength, DrvInfo, Type, PayloadOffset, PpduCount;
 
     while (Offset + RTW_RXD_SHORT_LENGTH <= Length)
     {
@@ -265,6 +305,7 @@ RtwProcessRxBuffer(
 
         if (PacketLength == 0 || PayloadOffset + PacketLength > Length)
             break;
+        Word5 = (Word0 & RTW_RXD0_LONG) ? RtwLe32(Buffer + Offset + 20) : 0;
 
         switch (Type)
         {
@@ -272,7 +313,7 @@ RtwProcessRxBuffer(
                 if (!(Word3 & RTW_BIT(9)))
                     RtwNotePpduTransmitter(Adapter, PpduCount, Buffer + PayloadOffset, PacketLength);
                 RtwHandleWifiFrame(Adapter, Buffer + PayloadOffset, PacketLength, (Word3 & RTW_BIT(9)) != 0,
-                                   (Word1 >> 16) & 0x1FF);
+                                   RtwRxHwKeySlot(Word0, Word3, Word5), (Word1 >> 16) & 0x1FF);
                 break;
             case 1:
                 RtwHandlePpduStatus(Adapter, PpduCount, (Word0 & RTW_BIT(23)) != 0, Buffer + PayloadOffset, PacketLength);

@@ -408,6 +408,8 @@ RtwClearKeys(
 {
     NdisAcquireSpinLock(&Adapter->Lock);
     Adapter->MgmtKeyValid = FALSE;
+    Adapter->HwKeySlot = RTW_HW_KEY_NONE;
+    RtlZeroMemory(Adapter->HwKeyGeneration, sizeof(Adapter->HwKeyGeneration));
     Adapter->IgtkValid = FALSE;
     RtlZeroMemory(Adapter->GroupKeyValid, sizeof(Adapter->GroupKeyValid));
     RtlSecureZeroMemory(Adapter->GroupKey, sizeof(Adapter->GroupKey));
@@ -505,7 +507,9 @@ RtwSetKeyMappingKey(
         NdisAcquireSpinLock(&Adapter->Lock);
         Adapter->MgmtKeyValid = FALSE;
         RtlSecureZeroMemory(Adapter->MgmtTk, sizeof(Adapter->MgmtTk));
+        Adapter->KeyQueued = TRUE;
         NdisReleaseSpinLock(&Adapter->Lock);
+        RtwWakeCommand(Adapter);
         return NDIS_STATUS_SUCCESS;
     }
 
@@ -523,7 +527,9 @@ RtwSetKeyMappingKey(
     if (++Adapter->PairwiseGeneration == 0)
         Adapter->PairwiseGeneration = 1;
     Adapter->MgmtKeyValid = TRUE;
+    Adapter->KeyQueued = TRUE;
     NdisReleaseSpinLock(&Adapter->Lock);
+    RtwWakeCommand(Adapter);
     RtlSecureZeroMemory(Key, sizeof(Key));
     DPRINT1("RTW8852BS: pairwise key installed\n");
     return NDIS_STATUS_SUCCESS;

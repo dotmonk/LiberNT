@@ -7,6 +7,7 @@ extern void func_TxRts(void);
 extern void func_HtIe(void);
 extern void func_Ba(void);
 extern void func_Reorder(void);
+extern void func_HwKey(void);
 
 const struct test winetest_testlist[] =
 {
@@ -16,6 +17,7 @@ const struct test winetest_testlist[] =
     { "HtIe", func_HtIe },
     { "Ba", func_Ba },
     { "Reorder", func_Reorder },
+    { "HwKey", func_HwKey },
 
     { 0, 0 }
 };

@@ -2011,7 +2011,7 @@ RtwCommandThread(
 {
     PRTW_ADAPTER Adapter = Context;
     LARGE_INTEGER Timeout;
-    BOOLEAN Scan, Connect, Disconnect;
+    BOOLEAN Scan, Connect, Disconnect, Key;
 
     Timeout.QuadPart = -10000000LL;
 
@@ -2025,9 +2025,11 @@ RtwCommandThread(
         Scan = Adapter->ScanQueued;
         Connect = Adapter->ConnectQueued;
         Disconnect = Adapter->DisconnectQueued;
+        Key = Adapter->KeyQueued;
         Adapter->ScanQueued = FALSE;
         Adapter->ConnectQueued = FALSE;
         Adapter->DisconnectQueued = FALSE;
+        Adapter->KeyQueued = FALSE;
         NdisReleaseSpinLock(&Adapter->Lock);
 
         if (!Adapter->HardwareReady)
@@ -2042,6 +2044,8 @@ RtwCommandThread(
             continue;
         }
 
+        if (Key)
+            RtwVifUpdateKey(Adapter);
         if (Disconnect)
             RtwLeave(Adapter, TRUE, DOT11_DISASSOC_REASON_OS);
         if (Connect)

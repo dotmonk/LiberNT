@@ -14,6 +14,7 @@
 #include <ntddsd.h>
 
 #include "reg.h"
+#include "hwkey.h"
 #include "reorder.h"
 
 #define RTW_TAG                         'B88R'
@@ -278,6 +279,7 @@ typedef struct _RTW_ADAPTER
     BOOLEAN ScanQueued;
     BOOLEAN ConnectQueued;
     BOOLEAN DisconnectQueued;
+    BOOLEAN KeyQueued;
     DOT11_SSID ScanSsid;
 
     RTW_BSS Bss[RTW_MAX_BSS];
@@ -333,6 +335,8 @@ typedef struct _RTW_ADAPTER
     BOOLEAN SoftwareCrypto;
     BOOLEAN MgmtKeyValid;
     ULONG PairwiseGeneration;
+    ULONG HwKeyGeneration[RTW_HW_KEY_SLOTS];
+    UCHAR HwKeySlot;
     ULONGLONG DataRxPn[RTW_RX_REPLAY_COUNTERS];
     RTW_REORDER Reorder[RTW_REORDER_TIDS];
     BOOLEAN GroupKeyValid[4];
@@ -767,6 +771,10 @@ RtwMiniportReturnNetBufferLists(
     _In_ NDIS_HANDLE MiniportAdapterContext,
     _In_ PNET_BUFFER_LIST NetBufferLists,
     _In_ ULONG ReturnFlags);
+
+NTSTATUS
+RtwVifUpdateKey(
+    _In_ PRTW_ADAPTER Adapter);
 
 NTSTATUS
 RtwVifSetLink(
