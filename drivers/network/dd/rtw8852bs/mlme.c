@@ -492,6 +492,37 @@ RtwSendBaCam(
 }
 
 static
+UCHAR
+RtwAcquireBaCam(
+    _In_ PRTW_ADAPTER Adapter,
+    _In_ UCHAR Tid)
+{
+    UCHAR i;
+
+    for (i = 0; i < RTW_BA_CAM_ENTRIES; i++)
+    {
+        if ((Adapter->BaCamMap & (1U << i)) && Adapter->BaCamTid[i] == Tid)
+            return i;
+    }
+    for (i = 0; i < RTW_BA_CAM_ENTRIES; i++)
+    {
+        if (!(Adapter->BaCamMap & (1U << i)))
+        {
+            Adapter->BaCamMap |= (UCHAR)(1U << i);
+            Adapter->BaCamTid[i] = Tid;
+            return i;
+        }
+    }
+    if (Tid == 0)
+    {
+        Adapter->BaCamTid[0] = Tid;
+        Adapter->BaCamMap |= 1;
+        return 0;
+    }
+    return RTW_BA_CAM_ENTRIES;
+}
+
+static
 BOOLEAN
 RtwReleaseBaCam(
     _In_ PRTW_ADAPTER Adapter,
@@ -522,8 +553,9 @@ RtwHandleBlockAckAction(
 {
     UCHAR Response[DOT11_HEADER_LENGTH + RTW_ADDBA_RESPONSE_LENGTH];
     ULONG ResponseLength;
-    USHORT Params, Timeout, BufSize;
+    USHORT Params, Timeout, SeqCtrl, BufSize, Ssn;
     UCHAR Tid, Entry;
+    NTSTATUS Status;
 
     if (Length < 2)
         return;
@@ -533,21 +565,35 @@ RtwHandleBlockAckAction(
         if (Length < RTW_ADDBA_REQUEST_LENGTH)
             return;
 
-        /* FIXME: accepting ADDBA + BA CAM hung the card on real HW download 2026-12-12 */
         Params = Body[3] | ((USHORT)Body[4] << 8);
         Timeout = Body[5] | ((USHORT)Body[6] << 8);
+        SeqCtrl = Body[7] | ((USHORT)Body[8] << 8);
         Tid = RtwBaParamsTid(Params);
         BufSize = RtwBaParamsBufSize(Params);
         if (BufSize == 0 || BufSize > RTW_BA_BUFSIZE_DEFAULT)
             BufSize = RTW_BA_BUFSIZE_DEFAULT;
         Params = RtwBaParams(Tid, BufSize);
+        Ssn = RtwBaStartingSequence(SeqCtrl);
+
+        NdisAcquireSpinLock(&Adapter->Lock);
+        Entry = RtwAcquireBaCam(Adapter, Tid);
+        NdisReleaseSpinLock(&Adapter->Lock);
+        if (Entry < RTW_BA_CAM_ENTRIES)
+        {
+            Status = RtwSendBaCam(Adapter, TRUE, Entry, Tid, BufSize, Ssn);
+            DPRINT1("RTW8852BS: ADDBA tid %u buf %u ssn %u cam %u status 0x%08lx\n",
+                    Tid, BufSize, Ssn, Entry, Status);
+        }
+        else
+        {
+            DPRINT1("RTW8852BS: ADDBA tid %u accepted, BA CAM full (dynamic)\n", Tid);
+        }
 
         ResponseLength = RtwBuildHeader(Adapter, Response, DOT11_SUBTYPE_ACTION,
                                         Adapter->ConnectedBssid, Adapter->ConnectedBssid);
         ResponseLength += RtwAppendAddbaResponse(Response + ResponseLength, Body[2],
-                                                 RTW_ADDBA_STATUS_REFUSED, Params, Timeout);
+                                                 RTW_ADDBA_STATUS_SUCCESS, Params, Timeout);
         RtwSendManagement(Adapter, Response, ResponseLength);
-        DPRINT1("RTW8852BS: ADDBA tid %u refused (BA CAM disabled)\n", Tid);
         return;
     }
 
