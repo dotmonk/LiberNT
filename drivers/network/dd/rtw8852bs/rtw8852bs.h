@@ -631,6 +631,10 @@ RtwRfkInit(
     _In_ PRTW_ADAPTER Adapter);
 
 VOID
+RtwRfkChannel(
+    _In_ PRTW_ADAPTER Adapter);
+
+VOID
 RtwRxDck(
     _In_ PRTW_ADAPTER Adapter);
 

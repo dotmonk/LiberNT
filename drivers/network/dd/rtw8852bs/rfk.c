@@ -1,13 +1,15 @@
 /*
  * PROJECT:     LiberNT Realtek RTL8852BS Native 802.11 Miniport
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     RF calibration: RC, DAC/ADC DC offset and receiver DC offset
+ * PURPOSE:     RF calibration: RC, DAC/ADC DC offset, receiver DC offset and I/Q
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  *              Copyright (c) 2019-2024 Realtek Corporation (BSD-3-Clause, see COPYING.rtw89)
  */
 
 #include "rtw8852bs.h"
 #include "phyreg.h"
+#include "htie.h"
+#include "iqk.h"
 
 #define NDEBUG
 #include <debug.h>
@@ -99,6 +101,31 @@ static const RTW_RFK_ENTRY RtwDackS1Part3[] =
 {
     WM(0xC104, RTW_BIT(0), 0x0), WM(0xC124, RTW_BIT(0), 0x0), WM(0xC1D8, RTW_BIT(16), 0x0),
     WM(0x32A0, RTW_BIT(15), 0x0), WM(0x32A0, 0x7000, 0x7),
+};
+
+static const RTW_RFK_ENTRY RtwIqkSetup[] =
+{
+    WM(0x20FC, 0xffff0000, 0x0303), WM(0x5864, 0x18000000, 0x3), WM(0x7864, 0x18000000, 0x3),
+    WM(0x12B8, 0x40000000, 0x1), WM(0x32B8, 0x40000000, 0x1), WM(0x030C, 0xff000000, 0x13),
+    WM(0x032C, 0xffff0000, 0x0041), WM(0x12B8, 0x10000000, 0x1), WM(0x58C8, 0x01000000, 0x1),
+    WM(0x78C8, 0x01000000, 0x1), WM(0x5864, 0xc0000000, 0x3), WM(0x7864, 0xc0000000, 0x3),
+    WM(0x2008, 0x01ffffff, 0x1ffffff), WM(0x0C1C, 0x00000004, 0x1), WM(0x0700, 0x08000000, 0x1),
+    WM(0x0C70, 0x000003ff, 0x3ff), WM(0x0C60, 0x00000003, 0x3), WM(0x0C6C, 0x00000001, 0x1),
+    WM(0x58AC, 0x08000000, 0x1), WM(0x78AC, 0x08000000, 0x1), WM(0x0C3C, 0x00000200, 0x1),
+    WM(0x2344, 0x80000000, 0x1), WM(0x4490, 0x80000000, 0x1), WM(0x12A0, 0x00007000, 0x7),
+    WM(0x12A0, 0x00008000, 0x1), WM(0x12A0, 0x00070000, 0x3), WM(0x12A0, 0x00080000, 0x1),
+    WM(0x32A0, 0x00070000, 0x3), WM(0x32A0, 0x00080000, 0x1), WM(0x0700, 0x01000000, 0x1),
+    WM(0x0700, 0x06000000, 0x2), WM(0x20FC, 0xffff0000, 0x3333),
+};
+
+static const RTW_RFK_ENTRY RtwIqkTeardown[] =
+{
+    WM(0x20FC, 0xffff0000, 0x0303), WM(0x12B8, 0x40000000, 0x0), WM(0x32B8, 0x40000000, 0x0),
+    WM(0x5864, 0xc0000000, 0x0), WM(0x7864, 0xc0000000, 0x0), WM(0x2008, 0x01ffffff, 0x0),
+    WM(0x0C1C, 0x00000004, 0x0), WM(0x0700, 0x08000000, 0x0), WM(0x0C70, 0x0000001f, 0x3),
+    WM(0x0C70, 0x000003e0, 0x3), WM(0x12A0, 0x000ff000, 0x0), WM(0x32A0, 0x000ff000, 0x0),
+    WM(0x0700, 0x07000000, 0x0), WM(0x20FC, 0xffff0000, 0x0), WM(0x58C8, 0x01000000, 0x0),
+    WM(0x78C8, 0x01000000, 0x0), WM(0x0C3C, 0x00000200, 0x0), WM(0x2344, 0x80000000, 0x0),
 };
 
 #undef WM
@@ -433,4 +460,276 @@ RtwRfkInit(
     RtwRck(Adapter, 1);
     RtwDacCalibration(Adapter);
     RtwRxDck(Adapter);
+}
+
+static
+VOID
+RtwWaitRxMode(
+    _In_ PRTW_ADAPTER Adapter)
+{
+    ULONG Poll;
+    UCHAR Path;
+
+    for (Path = 0; Path < 2; Path++)
+    {
+        for (Poll = 0; Poll < 2500 && RtwRfRead(Adapter, Path, RR_MOD, RR_MOD_MASK) == 2; Poll++)
+            KeStallExecutionProcessor(2);
+    }
+}
+
+static
+BOOLEAN
+RtwIqkWait(
+    _In_ PRTW_ADAPTER Adapter)
+{
+    BOOLEAN Ok = FALSE;
+    ULONG Poll;
+
+    for (Poll = 0; Poll < 8200; Poll++)
+    {
+        if (RtwBbRead32(Adapter, 0xBFF8, 0xFF) == 0x55)
+        {
+            Ok = TRUE;
+            break;
+        }
+        KeStallExecutionProcessor(1);
+    }
+    KeStallExecutionProcessor(200);
+    if (Ok)
+        Ok = RtwBbRead32(Adapter, R_NCTL_RPT, B_NCTL_RPT_FLG) == 0;
+    RtwBbWrite32(Adapter, R_NCTL_N1, B_NCTL_N1_CIP, 0x0);
+    return Ok;
+}
+
+static
+BOOLEAN
+RtwIqkRun(
+    _In_ PRTW_ADAPTER Adapter,
+    _In_ RTW_IQK_STEP Step,
+    _In_ UCHAR Path)
+{
+    BOOLEAN Ok;
+
+    RtwBbWrite32(Adapter, R_P0_RFCTM, B_P0_RFCTM_EN, Step == RtwIqkTx ? 0x0 : 0x1);
+    RtwBbWrite32(Adapter, R_NCTL_CFG, 0xFFFFFFFF, RtwIqkCommand(Step, Path, Adapter->ChannelWidth));
+    KeStallExecutionProcessor(1);
+    Ok = RtwIqkWait(Adapter);
+    RtwBbWrite32(Adapter, R_P0_RFCTM, B_P0_RFCTM_EN, 0x0);
+    return Ok;
+}
+
+static
+VOID
+RtwIqkClock(
+    _In_ PRTW_ADAPTER Adapter,
+    _In_ BOOLEAN Rx)
+{
+    BOOLEAN Wide = Adapter->ChannelWidth == RTW_WIDTH_80;
+
+    RtwBbWrite32(Adapter, R_P0_NRBW, B_P0_NRBW_DBG, 0x1);
+    RtwBbWrite32(Adapter, R_P1_DBGMOD, B_P1_DBGMOD_ON, 0x1);
+    KeStallExecutionProcessor(1);
+    RtwBbWrite32(Adapter, R_ANAPAR_PW15, B_ANAPAR_PW15, Rx ? 0x0F : 0x1F);
+    KeStallExecutionProcessor(1);
+    RtwBbWrite32(Adapter, R_ANAPAR_PW15, B_ANAPAR_PW15, Rx ? 0x03 : 0x13);
+    RtwBbWrite32(Adapter, R_ANAPAR, B_ANAPAR_15, Rx ? 0xA001 : 0x0001);
+    KeStallExecutionProcessor(1);
+    RtwBbWrite32(Adapter, R_ANAPAR, B_ANAPAR_15, Rx ? 0xA041 : 0x0041);
+    if (!Rx)
+        return;
+
+    RtwBbWrite32(Adapter, R_P0_RXCK, B_P0_RXCK_VAL, Wide ? 0x2 : 0x1);
+    RtwBbWrite32(Adapter, R_P0_RXCK, B_P0_RXCK_ON, 0x1);
+    RtwBbWrite32(Adapter, R_P1_RXCK, B_P1_RXCK_VAL, Wide ? 0x2 : 0x1);
+    RtwBbWrite32(Adapter, R_P1_RXCK, B_P1_RXCK_ON, 0x1);
+    RtwBbWrite32(Adapter, R_UPD_CLK_ADC, B_UPD_CLK_ADC_ON, 0x1);
+    RtwBbWrite32(Adapter, R_UPD_CLK_ADC, B_UPD_CLK_ADC_VAL, Wide ? 0x1 : 0x0);
+}
+
+static
+BOOLEAN
+RtwIqkLok(
+    _In_ PRTW_ADAPTER Adapter,
+    _In_ UCHAR Path,
+    _In_ BOOLEAN Is2g,
+    _In_ ULONG Bias)
+{
+    ULONG Iqp = R_KIP_IQP + ((ULONG)Path << 8);
+
+    RtwRfWrite(Adapter, Path, RR_LUTWE, RFREG_MASK, 0x2);
+    RtwRfWrite(Adapter, Path, RR_LUTWA, RFREG_MASK, Is2g ? 0x0 : 0x1);
+    RtwRfWrite(Adapter, Path, RR_LUTWD0, RFREG_MASK, Bias);
+    RtwRfWrite(Adapter, Path, RR_LUTWE, RFREG_MASK, 0x0);
+    RtwRfWrite(Adapter, Path, RR_TXVBUF, RR_TXVBUF_DACEN, 0x1);
+
+    if (Is2g)
+    {
+        RtwRfWrite(Adapter, Path, RR_XALNA2, RR_XALNA2_SW2, 0x0);
+        RtwRfWrite(Adapter, Path, RR_TXG1, RR_TXG1_ATT2, 0x0);
+        RtwRfWrite(Adapter, Path, RR_TXG1, RR_TXG1_ATT1, 0x0);
+        RtwRfWrite(Adapter, Path, RR_TXG2, RR_TXG2_ATT0, 0x1);
+    }
+    else
+    {
+        RtwRfWrite(Adapter, Path, RR_XGLNA2, RR_XGLNA2_SW, 0x0);
+        RtwRfWrite(Adapter, Path, RR_BIASA, RR_BIASA_A, 0x1);
+    }
+    RtwRfWrite(Adapter, Path, RR_TXGA, RR_TXGA_LOK_EXT, 0x0);
+    RtwRfWrite(Adapter, Path, RR_LUTWE, RR_LUTWE_LOK, 0x1);
+    RtwRfWrite(Adapter, Path, RR_LUTWA, RR_LUTWA_M1, Is2g ? 0x00 : 0x80);
+    RtwRfWrite(Adapter, Path, RR_MOD, RR_MOD_IQK, 0x403E);
+    KeStallExecutionProcessor(1);
+
+    RtwBbWrite32(Adapter, R_IQK_DIF4, B_IQK_DIF4_TXT, 0x021);
+    RtwRfWrite(Adapter, Path, RR_TXIG, RR_TXIG_GR0, 0x0);
+    RtwRfWrite(Adapter, Path, RR_TXIG, RR_TXIG_GR1, Is2g ? 0x6 : 0x4);
+    RtwRfWrite(Adapter, Path, RR_TXIG, RR_TXIG_TG, 0x0);
+    RtwBbWrite32(Adapter, Iqp, 0xFFFFFFFF, 0x9);
+    RtwIqkRun(Adapter, RtwIqkLokCoarse, Path);
+    RtwRfWrite(Adapter, Path, RR_TXIG, RR_TXIG_TG, 0x12);
+    RtwBbWrite32(Adapter, Iqp, 0xFFFFFFFF, 0x24);
+    RtwIqkRun(Adapter, RtwIqkLokBuffer, Path);
+    RtwRfWrite(Adapter, Path, RR_TXIG, RR_TXIG_TG, 0x0);
+    RtwBbWrite32(Adapter, Iqp, 0xFFFFFFFF, 0x9);
+    RtwBbWrite32(Adapter, R_IQK_DIF4, B_IQK_DIF4_TXT, 0x021);
+    RtwIqkRun(Adapter, RtwIqkLokFine, Path);
+    RtwRfWrite(Adapter, Path, RR_TXIG, RR_TXIG_TG, 0x12);
+    RtwBbWrite32(Adapter, Iqp, 0xFFFFFFFF, 0x24);
+    RtwIqkRun(Adapter, RtwIqkLokBuffer, Path);
+
+    return RtwLokInRange(RtwRfRead(Adapter, Path, RR_TXMO, RFREG_MASK), RtwRfRead(Adapter, Path, RR_LOKVB, RFREG_MASK));
+}
+
+static
+BOOLEAN
+RtwIqkTransmit(
+    _In_ PRTW_ADAPTER Adapter,
+    _In_ UCHAR Path,
+    _In_ BOOLEAN Is2g)
+{
+    static const UCHAR Track[2][4] = { { 0x3, 0x3, 0x6, 0x6 }, { 0x4, 0x4, 0x6, 0x6 } };
+    static const UCHAR Gain[4] = { 0x08, 0x0E, 0x06, 0x0E };
+    static const UCHAR Iqt[2][4] = { { 0x12, 0x12, 0x12, 0x1B }, { 0x09, 0x12, 0x1B, 0x24 } };
+    ULONG Offset = (ULONG)Path << 8, Group;
+    BOOLEAN Ok = TRUE;
+
+    for (Group = 0; Group < 4; Group++)
+    {
+        RtwRfWrite(Adapter, Path, RR_TXIG, RR_TXIG_GR0, 0x0);
+        RtwRfWrite(Adapter, Path, RR_TXIG, RR_TXIG_GR1, Track[Is2g][Group]);
+        RtwRfWrite(Adapter, Path, RR_TXIG, RR_TXIG_TG, Gain[Group]);
+        RtwBbWrite32(Adapter, R_KIP_IQP + Offset, 0xFFFFFFFF, Iqt[Is2g][Group]);
+        RtwBbWrite32(Adapter, R_CFIR_LUT + Offset, B_CFIR_LUT_SEL, 0x1);
+        RtwBbWrite32(Adapter, R_CFIR_LUT + Offset, B_CFIR_LUT_SET, 0x1);
+        RtwBbWrite32(Adapter, R_CFIR_LUT + Offset, B_CFIR_LUT_G2, 0x0);
+        RtwBbWrite32(Adapter, R_CFIR_LUT + Offset, B_CFIR_LUT_GP, Group);
+        RtwBbWrite32(Adapter, R_NCTL_N1, B_NCTL_N1_CIP, 0x0);
+        if (!RtwIqkRun(Adapter, RtwIqkTx, Path))
+            Ok = FALSE;
+    }
+
+    RtwBbWrite32(Adapter, R_IQK_RES + Offset, B_IQK_RES_TXCFIR, Ok ? 0x5 : 0x0);
+    return Ok;
+}
+
+static
+BOOLEAN
+RtwIqkReceive(
+    _In_ PRTW_ADAPTER Adapter,
+    _In_ UCHAR Path,
+    _In_ BOOLEAN Is2g)
+{
+    static const USHORT Gain[2][4] = { { 0x190, 0x198, 0x350, 0x352 }, { 0x212, 0x21C, 0x350, 0x360 } };
+    static const UCHAR Att2[2][4] = { { 0x0F, 0x0F, 0x3F, 0x7F }, { 0x00, 0x00, 0x28, 0x5F } };
+    static const UCHAR Att1[2][4] = { { 0x3, 0x1, 0x0, 0x0 }, { 0x3, 0x3, 0x2, 0x1 } };
+    ULONG Offset = (ULONG)Path << 8, Group;
+    BOOLEAN Ok = TRUE;
+
+    RtwRfWrite(Adapter, Path, RR_MOD, RR_MOD_MASK, 0xC);
+    RtwRfWrite(Adapter, Path, RR_RXK, Is2g ? RR_RXK_SEL2G : RR_RXK_SEL5G, 0x1);
+    RtwRfWrite(Adapter, Path, RR_RSV4, RFREG_MASK, RtwRfRead(Adapter, Path, RR_CFGCH, RFREG_MASK));
+
+    for (Group = 0; Group < 4; Group++)
+    {
+        RtwRfWrite(Adapter, Path, RR_MOD, RR_MOD_RGM, Gain[Is2g][Group]);
+        RtwRfWrite(Adapter, Path, Is2g ? RR_RXBB : RR_RXA2, Is2g ? RR_RXBB_C2G : RR_RXA2_HATT, Att2[Is2g][Group]);
+        RtwRfWrite(Adapter, Path, Is2g ? RR_RXBB : RR_RXA2, Is2g ? RR_RXBB_C1G : RR_RXA2_CC2, Att1[Is2g][Group]);
+        RtwBbWrite32(Adapter, R_CFIR_LUT + Offset, B_CFIR_LUT_SEL, 0x1);
+        RtwBbWrite32(Adapter, R_CFIR_LUT + Offset, B_CFIR_LUT_SET, 0x0);
+        RtwBbWrite32(Adapter, R_CFIR_LUT + Offset, B_CFIR_LUT_GP_V1, Group);
+        if (!RtwIqkRun(Adapter, RtwIqkRx, Path))
+            Ok = FALSE;
+    }
+
+    RtwRfWrite(Adapter, Path, RR_RXK, RR_RXK_SEL5G, 0x0);
+    RtwBbWrite32(Adapter, R_IQK_RES + Offset, B_IQK_RES_RXCFIR, Ok ? 0x5 : 0x0);
+    return Ok;
+}
+
+static
+VOID
+RtwIqkPath(
+    _In_ PRTW_ADAPTER Adapter,
+    _In_ UCHAR Path,
+    _In_ BOOLEAN Is2g)
+{
+    static const ULONG BbRegisters[] = { 0x2344, 0x5800, 0x7800 };
+    static const ULONG RfRegisters[] = { 0xDE, 0xDF, 0x8B, 0x90, 0x97, 0x85, 0x1E, 0x0, 0x2, 0x5, 0x10005 };
+    ULONG Bb[RTL_NUMBER_OF(BbRegisters)], Rf[RTL_NUMBER_OF(RfRegisters)];
+    ULONG Offset = (ULONG)Path << 8, i;
+    BOOLEAN Lok = FALSE, Tx, Rx, Restored;
+
+    for (i = 0; i < RTL_NUMBER_OF(BbRegisters); i++)
+        Bb[i] = RtwBbRead32(Adapter, BbRegisters[i], 0xFFFFFFFF);
+    for (i = 0; i < RTL_NUMBER_OF(RfRegisters); i++)
+        Rf[i] = RtwRfRead(Adapter, Path, RfRegisters[i], RFREG_MASK);
+
+    RtwRfkParse(Adapter, RtwIqkSetup, RTL_NUMBER_OF(RtwIqkSetup));
+    RtwBbWrite32(Adapter, R_COEF_SEL + Offset, B_COEF_SEL_IQC, 0x0);
+    RtwBbWrite32(Adapter, R_CFIR_LUT + Offset, B_CFIR_LUT_G3, 0x0);
+    RtwRfWrite(Adapter, Path, RR_RSV1, RR_RSV1_RST, 0x0);
+    RtwRfWrite(Adapter, Path, RR_BBDC, RR_BBDC_SEL, 0x0);
+    RtwBbWrite32(Adapter, R_NCTL_RPT, 0xFFFFFFFF, 0x00000080);
+    RtwBbWrite32(Adapter, R_KIP_SYSCFG, 0xFFFFFFFF, 0x81FF010A);
+
+    RtwIqkClock(Adapter, FALSE);
+    for (i = 1; i <= 3 && !Lok; i++)
+        Lok = RtwIqkLok(Adapter, Path, Is2g, i);
+    Tx = RtwIqkTransmit(Adapter, Path, Is2g);
+    RtwIqkClock(Adapter, TRUE);
+    Rx = RtwIqkReceive(Adapter, Path, Is2g);
+
+    RtwBbWrite32(Adapter, R_TXIQC + Offset, 0xFFFFFFFF, Tx ? 0x40000000 : 0x40000002);
+    RtwBbWrite32(Adapter, R_RXIQC + Offset, 0xFFFFFFFF, Rx ? 0x40000000 : 0x40000002);
+    RtwBbWrite32(Adapter, R_NCTL_CFG, 0xFFFFFFFF, 0x00000E19 + ((ULONG)Path << 4));
+    Restored = RtwIqkWait(Adapter);
+    RtwBbWrite32(Adapter, R_NCTL_RPT, 0xFFFFFFFF, 0x00000000);
+    RtwBbWrite32(Adapter, R_KIP_SYSCFG, 0xFFFFFFFF, 0x80000000);
+    RtwBbWrite32(Adapter, R_CFIR_SYS, B_IQK_RES_K, 0x0);
+    RtwBbWrite32(Adapter, R_IQRSN, B_IQRSN_K1, 0x0);
+    RtwBbWrite32(Adapter, R_IQRSN, B_IQRSN_K2, 0x0);
+    RtwRfWrite(Adapter, Path, RR_LUTWE, RR_LUTWE_LOK, 0x0);
+    RtwRfWrite(Adapter, Path, RR_MOD, RR_MOD_MASK, RR_MOD_V_RX);
+    RtwRfWrite(Adapter, Path, RR_RSV1, RR_RSV1_RST, 0x1);
+    RtwRfWrite(Adapter, Path, RR_BBDC, RR_BBDC_SEL, 0x1);
+
+    RtwRfkParse(Adapter, RtwIqkTeardown, RTL_NUMBER_OF(RtwIqkTeardown));
+    for (i = 0; i < RTL_NUMBER_OF(BbRegisters); i++)
+        RtwBbWrite32(Adapter, BbRegisters[i], 0xFFFFFFFF, Bb[i]);
+    for (i = 0; i < RTL_NUMBER_OF(RfRegisters); i++)
+        RtwRfWrite(Adapter, Path, RfRegisters[i], RFREG_MASK, Rf[i]);
+
+    DPRINT1("RTW8852BS: IQK S%u LO %u TX %u RX %u restore %u\n", Path, Lok, Tx, Rx, Restored);
+}
+
+VOID
+RtwRfkChannel(
+    _In_ PRTW_ADAPTER Adapter)
+{
+    BOOLEAN Is2g = Adapter->CurrentChannel <= 14;
+
+    RtwWaitRxMode(Adapter);
+    RtwRxDck(Adapter);
+    RtwIqkPath(Adapter, 0, Is2g);
+    RtwIqkPath(Adapter, 1, Is2g);
 }

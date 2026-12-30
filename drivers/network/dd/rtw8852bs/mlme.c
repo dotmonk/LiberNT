@@ -1991,6 +1991,7 @@ RtwDoConnect(
     DPRINT1("RTW8852BS: joining %.*s on channel %lu rssi %ld\n", Bss->SsidLength, Bss->Ssid, Bss->Channel, Bss->Rssi);
 
     RtwSetBssChannel(Adapter, Bss);
+    RtwRfkChannel(Adapter);
     RtwVifSetLink(Adapter, Bss->Bssid, FALSE, 0, Bss->BeaconPeriod);
 
     NdisAcquireSpinLock(&Adapter->Lock);
