@@ -37,6 +37,9 @@ typedef struct _RT_RX_PACKET
     DOT11_EXTSTA_RECV_CONTEXT Context;
     PMDL Mdl;
     ULONG Length;
+    ULONG KeyGeneration;
+    ULONGLONG PacketNumber;
+    UCHAR ReplayCounter;
     UCHAR Data[ANYSIZE_ARRAY];
 } RTW_RX_PACKET, *PRTW_RX_PACKET;
 
@@ -546,6 +549,20 @@ RtwReleaseBaCam(
 
 static
 VOID
+RtwStartReorder(
+    _In_ PRTW_ADAPTER Adapter,
+    _In_ UCHAR Tid,
+    _In_ USHORT StartingSequence,
+    _In_ USHORT Size);
+
+static
+VOID
+RtwStopReorder(
+    _In_ PRTW_ADAPTER Adapter,
+    _In_ UCHAR Tid);
+
+static
+VOID
 RtwHandleBlockAckAction(
     _In_ PRTW_ADAPTER Adapter,
     _In_reads_bytes_(Length) const UCHAR* Body,
@@ -588,6 +605,7 @@ RtwHandleBlockAckAction(
         {
             DPRINT1("RTW8852BS: ADDBA tid %u accepted, BA CAM full (dynamic)\n", Tid);
         }
+        RtwStartReorder(Adapter, Tid, Ssn, BufSize);
 
         ResponseLength = RtwBuildHeader(Adapter, Response, DOT11_SUBTYPE_ACTION,
                                         Adapter->ConnectedBssid, Adapter->ConnectedBssid);
@@ -603,6 +621,7 @@ RtwHandleBlockAckAction(
             return;
         Params = Body[2] | ((USHORT)Body[3] << 8);
         Tid = (UCHAR)((Params >> 12) & 0xF);
+        RtwStopReorder(Adapter, Tid);
         NdisAcquireSpinLock(&Adapter->Lock);
         if (RtwReleaseBaCam(Adapter, Tid, &Entry))
         {
@@ -814,17 +833,188 @@ RtwReleaseHeldReceives(
     }
 }
 
+static
+VOID
+RtwDeliverReceive(
+    _In_ PRTW_ADAPTER Adapter,
+    _In_ PNET_BUFFER_LIST Nbl)
+{
+    PRTW_RX_PACKET Packet = Nbl->MiniportReserved[0];
+    BOOLEAN Indicate = FALSE;
+
+    NdisAcquireSpinLock(&Adapter->Lock);
+    if (Adapter->DataPathRunning &&
+        (Packet->KeyGeneration == 0 ||
+         (Packet->KeyGeneration == Adapter->PairwiseGeneration &&
+          RtwReplayAccept(&Adapter->DataRxPn[Packet->ReplayCounter], Packet->PacketNumber))))
+    {
+        if (Adapter->HoldRx)
+        {
+            if (Adapter->HeldRxCount < RTW_HELD_RX_MAX)
+            {
+                if (Adapter->HeldRxTail)
+                    NET_BUFFER_LIST_NEXT_NBL(Adapter->HeldRxTail) = Nbl;
+                else
+                    Adapter->HeldRxHead = Nbl;
+                Adapter->HeldRxTail = Nbl;
+                Adapter->HeldRxCount++;
+                Nbl = NULL;
+            }
+        }
+        else
+        {
+            Indicate = Adapter->LinkState == RtwLinkAssociated;
+        }
+    }
+    if (!Nbl || Indicate)
+    {
+        Adapter->RxOk++;
+        Adapter->RxBytes += Packet->Length;
+    }
+    NdisReleaseSpinLock(&Adapter->Lock);
+
+    if (!Nbl)
+        return;
+    if (!Indicate)
+    {
+        RtwFreeRxNbl(Nbl);
+        return;
+    }
+
+    InterlockedIncrement(&Adapter->RxIndicated);
+    NdisMIndicateReceiveNetBufferLists(Adapter->MiniportAdapterHandle,
+                                       Nbl,
+                                       NDIS_DEFAULT_PORT_NUMBER,
+                                       1,
+                                       KeGetCurrentIrql() >= DISPATCH_LEVEL ? NDIS_RECEIVE_FLAGS_DISPATCH_LEVEL : 0);
+}
+
+static
+VOID
+RtwDeliverReleased(
+    _In_ PRTW_ADAPTER Adapter,
+    _In_reads_(Count) PVOID *Released,
+    _In_ ULONG Count)
+{
+    ULONG i;
+
+    ASSERT(Count <= RTW_REORDER_RELEASE_MAX);
+    for (i = 0; i < Count; i++)
+        RtwDeliverReceive(Adapter, Released[i]);
+}
+
+static
+VOID
+RtwStartReorder(
+    _In_ PRTW_ADAPTER Adapter,
+    _In_ UCHAR Tid,
+    _In_ USHORT StartingSequence,
+    _In_ USHORT Size)
+{
+    PVOID Released[RTW_REORDER_RELEASE_MAX];
+    ULONG Count;
+
+    if (Tid >= RTW_REORDER_TIDS)
+        return;
+
+    NdisAcquireSpinLock(&Adapter->Lock);
+    Count = RtwReorderStop(&Adapter->Reorder[Tid], Released);
+    RtwReorderStart(&Adapter->Reorder[Tid], StartingSequence, Size);
+    NdisReleaseSpinLock(&Adapter->Lock);
+    RtwDeliverReleased(Adapter, Released, Count);
+}
+
+static
+VOID
+RtwStopReorder(
+    _In_ PRTW_ADAPTER Adapter,
+    _In_ UCHAR Tid)
+{
+    PVOID Released[RTW_REORDER_RELEASE_MAX];
+    ULONG Count;
+
+    if (Tid >= RTW_REORDER_TIDS)
+        return;
+
+    NdisAcquireSpinLock(&Adapter->Lock);
+    Count = RtwReorderStop(&Adapter->Reorder[Tid], Released);
+    NdisReleaseSpinLock(&Adapter->Lock);
+    RtwDeliverReleased(Adapter, Released, Count);
+}
+
+VOID
+RtwDiscardReorder(
+    _In_ PRTW_ADAPTER Adapter)
+{
+    PVOID Released[RTW_REORDER_RELEASE_MAX];
+    ULONG Count, Tid, i;
+
+    for (Tid = 0; Tid < RTW_REORDER_TIDS; Tid++)
+    {
+        NdisAcquireSpinLock(&Adapter->Lock);
+        Count = RtwReorderStop(&Adapter->Reorder[Tid], Released);
+        NdisReleaseSpinLock(&Adapter->Lock);
+        for (i = 0; i < Count; i++)
+            RtwFreeRxNbl(Released[i]);
+    }
+}
+
+VOID
+RtwExpireReorder(
+    _In_ PRTW_ADAPTER Adapter)
+{
+    PVOID Released[RTW_REORDER_RELEASE_MAX];
+    ULONGLONG Now = KeQueryInterruptTime();
+    ULONG Count, Tid;
+
+    for (Tid = 0; Tid < RTW_REORDER_TIDS; Tid++)
+    {
+        NdisAcquireSpinLock(&Adapter->Lock);
+        Count = RtwReorderExpire(&Adapter->Reorder[Tid], Now, Released);
+        NdisReleaseSpinLock(&Adapter->Lock);
+        RtwDeliverReleased(Adapter, Released, Count);
+    }
+}
+
+VOID
+RtwReceiveBar(
+    _In_ PRTW_ADAPTER Adapter,
+    _In_reads_bytes_(Length) const UCHAR* Frame,
+    _In_ ULONG Length)
+{
+    PVOID Released[RTW_REORDER_RELEASE_MAX];
+    USHORT StartingSequence;
+    ULONG Count;
+    UCHAR Tid;
+
+    if (!RtwParseBar(Frame, Length, &Tid, &StartingSequence) ||
+        !RtlEqualMemory(Frame + 10, Adapter->ConnectedBssid, RTW_ADDRESS_LENGTH))
+    {
+        return;
+    }
+
+    NdisAcquireSpinLock(&Adapter->Lock);
+    Count = RtwReorderAdvance(&Adapter->Reorder[Tid], StartingSequence, KeQueryInterruptTime(), Released);
+    NdisReleaseSpinLock(&Adapter->Lock);
+    RtwDeliverReleased(Adapter, Released, Count);
+}
+
 VOID
 RtwReceiveData(
     _In_ PRTW_ADAPTER Adapter,
     _In_reads_bytes_(Length) const UCHAR* Frame,
     _In_ ULONG Length,
     _In_ LONG Rssi,
-    _In_ ULONG Rate)
+    _In_ ULONG Rate,
+    _In_ ULONG KeyGeneration,
+    _In_ ULONGLONG PacketNumber)
 {
+    PVOID Released[RTW_REORDER_RELEASE_MAX];
+    RTW_REORDER_RESULT Result = RtwReorderBypass;
     PNET_BUFFER_LIST Nbl;
     PRTW_RX_PACKET Packet;
     UCHAR Subtype;
+    ULONG Count = 0;
 
     UNREFERENCED_PARAMETER(Rate);
 
@@ -880,35 +1070,28 @@ RtwReceiveData(
     NET_BUFFER_LIST_INFO(Nbl, MediaSpecificInformation) = &Packet->Context;
     NET_BUFFER_LIST_STATUS(Nbl) = NDIS_STATUS_SUCCESS;
 
-    Adapter->RxOk++;
-    Adapter->RxBytes += Length;
+    Packet->KeyGeneration = KeyGeneration;
+    Packet->PacketNumber = PacketNumber;
+    Packet->ReplayCounter = RtwDataReplayCounter(Frame);
 
-    NdisAcquireSpinLock(&Adapter->Lock);
-    if (Adapter->HoldRx || Adapter->LinkState != RtwLinkAssociated)
+    if (RtwDataCanReorder(Frame))
     {
-        if (Adapter->HoldRx && Adapter->HeldRxCount < RTW_HELD_RX_MAX)
-        {
-            if (Adapter->HeldRxTail)
-                NET_BUFFER_LIST_NEXT_NBL(Adapter->HeldRxTail) = Nbl;
-            else
-                Adapter->HeldRxHead = Nbl;
-            Adapter->HeldRxTail = Nbl;
-            Adapter->HeldRxCount++;
-            Nbl = NULL;
-        }
+        NdisAcquireSpinLock(&Adapter->Lock);
+        Result = RtwReorderInsert(&Adapter->Reorder[Packet->ReplayCounter],
+                                  (USHORT)((Frame[22] | ((USHORT)Frame[23] << 8)) >> 4),
+                                  Nbl,
+                                  KeQueryInterruptTime(),
+                                  Released,
+                                  &Count);
         NdisReleaseSpinLock(&Adapter->Lock);
-        if (Nbl)
-            RtwFreeRxNbl(Nbl);
-        return;
     }
-    NdisReleaseSpinLock(&Adapter->Lock);
 
-    InterlockedIncrement(&Adapter->RxIndicated);
-    NdisMIndicateReceiveNetBufferLists(Adapter->MiniportAdapterHandle,
-                                       Nbl,
-                                       NDIS_DEFAULT_PORT_NUMBER,
-                                       1,
-                                       KeGetCurrentIrql() >= DISPATCH_LEVEL ? NDIS_RECEIVE_FLAGS_DISPATCH_LEVEL : 0);
+    if (Result == RtwReorderBypass)
+        RtwDeliverReceive(Adapter, Nbl);
+    else if (Result == RtwReorderDrop)
+        RtwFreeRxNbl(Nbl);
+    else
+        RtwDeliverReleased(Adapter, Released, Count);
 }
 
 VOID
@@ -1684,6 +1867,7 @@ RtwLeave(
     Adapter->BaCamTid[0] = 0;
     Adapter->BaCamTid[1] = 0;
     NdisReleaseSpinLock(&Adapter->Lock);
+    RtwDiscardReorder(Adapter);
 
     RtwClearKeys(Adapter);
     RtwVifSetLink(Adapter, NULL, FALSE, 0, 0);

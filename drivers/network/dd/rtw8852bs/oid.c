@@ -519,7 +519,9 @@ RtwSetKeyMappingKey(
     RtlCopyMemory(Adapter->MgmtTk, Key, 16);
     Adapter->MgmtTxPn = 0;
     Adapter->MgmtRxPn = 0;
-    Adapter->DataRxPn = 0;
+    RtlZeroMemory(Adapter->DataRxPn, sizeof(Adapter->DataRxPn));
+    if (++Adapter->PairwiseGeneration == 0)
+        Adapter->PairwiseGeneration = 1;
     Adapter->MgmtKeyValid = TRUE;
     NdisReleaseSpinLock(&Adapter->Lock);
     RtlSecureZeroMemory(Key, sizeof(Key));

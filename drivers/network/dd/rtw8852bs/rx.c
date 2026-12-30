@@ -101,7 +101,9 @@ BOOLEAN
 RtwSoftwareDecrypt(
     _In_ PRTW_ADAPTER Adapter,
     _Inout_updates_bytes_(*Length) PUCHAR Frame,
-    _Inout_ PULONG Length)
+    _Inout_ PULONG Length,
+    _Out_ PULONG KeyGeneration,
+    _Out_ PULONGLONG PacketNumber)
 {
     ULONG HeaderLength = RtwFrameHeaderLength(Frame, *Length);
     PUCHAR Body = Frame + HeaderLength;
@@ -110,6 +112,8 @@ RtwSoftwareDecrypt(
     UCHAR KeyId, Tk[16];
     BOOLEAN Valid;
 
+    *KeyGeneration = 0;
+    *PacketNumber = 0;
     if (*Length < HeaderLength + RSNA_CCMP_HDR_LEN + RSNA_CCMP_MIC_LEN)
         return FALSE;
     KeyId = Body[3] >> 6;
@@ -117,7 +121,10 @@ RtwSoftwareDecrypt(
     NdisAcquireSpinLock(&Adapter->Lock);
     Valid = Adapter->SoftwareCrypto && (Group ? Adapter->GroupKeyValid[KeyId] : Adapter->MgmtKeyValid);
     if (Valid)
+    {
         RtlCopyMemory(Tk, Group ? Adapter->GroupKey[KeyId] : Adapter->MgmtTk, sizeof(Tk));
+        *KeyGeneration = Group ? 0 : Adapter->PairwiseGeneration;
+    }
     NdisReleaseSpinLock(&Adapter->Lock);
     if (!Valid)
         return FALSE;
@@ -127,23 +134,16 @@ RtwSoftwareDecrypt(
     if (!Valid)
         return FALSE;
 
-    NdisAcquireSpinLock(&Adapter->Lock);
     if (Group)
     {
-        Valid = Pn > Adapter->GroupRxPn[KeyId];
-        if (Valid)
-            Adapter->GroupRxPn[KeyId] = Pn;
+        NdisAcquireSpinLock(&Adapter->Lock);
+        Valid = RtwReplayAccept(&Adapter->GroupRxPn[KeyId], Pn);
+        NdisReleaseSpinLock(&Adapter->Lock);
+        if (!Valid)
+            return FALSE;
     }
-    else
-    {
-        Valid = Pn > Adapter->DataRxPn;
-        if (Valid)
-            Adapter->DataRxPn = Pn;
-    }
-    NdisReleaseSpinLock(&Adapter->Lock);
-    if (!Valid)
-        return FALSE;
 
+    *PacketNumber = Pn;
     Frame[1] &= ~DOT11_FC1_PROTECTED;
     *Length -= RSNA_CCMP_HDR_LEN + RSNA_CCMP_MIC_LEN;
     return TRUE;
@@ -159,6 +159,8 @@ RtwHandleWifiFrame(
     _In_ ULONG Rate)
 {
     LONG Rssi = RTW_DEFAULT_RSSI;
+    ULONG KeyGeneration = 0;
+    ULONGLONG PacketNumber = 0;
 
     if (CrcError || Length < 10 + DOT11_FCS_LENGTH)
     {
@@ -176,10 +178,14 @@ RtwHandleWifiFrame(
         case DOT11_FC0_TYPE_DATA:
             if (Frame[1] & DOT11_FC1_PROTECTED)
             {
-                if (!RtwSoftwareDecrypt(Adapter, Frame, &Length))
+                if (!RtwSoftwareDecrypt(Adapter, Frame, &Length, &KeyGeneration, &PacketNumber))
                     break;
             }
-            RtwReceiveData(Adapter, Frame, Length, Rssi, Rate);
+            RtwReceiveData(Adapter, Frame, Length, Rssi, Rate, KeyGeneration, PacketNumber);
+            break;
+
+        case DOT11_FC0_TYPE_CTRL:
+            RtwReceiveBar(Adapter, Frame, Length);
             break;
 
         default:
@@ -386,6 +392,7 @@ RtwWorkerThread(
         RtwServiceInterrupt(Adapter);
         if (Interrupted && Adapter->SdBus.AcknowledgeInterrupt)
             Adapter->SdBus.AcknowledgeInterrupt(Adapter->SdBus.Context);
+        RtwExpireReorder(Adapter);
         RtwTxPump(Adapter);
     }
 

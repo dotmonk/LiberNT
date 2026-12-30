@@ -873,6 +873,7 @@ RtwPciWorkerThread(
         }
 
         RtwPciServiceRxRing(Adapter, RTW_PCI_RXQ);
+        RtwExpireReorder(Adapter);
         RtwPciServiceReleases(Adapter);
 
         if (Adapter->InterruptHandle)

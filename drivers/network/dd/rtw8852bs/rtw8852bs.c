@@ -271,6 +271,7 @@ RtwReleaseAdapter(
         RtwPowerOff(Adapter);
     RtwBusClose(Adapter);
 
+    RtwDiscardReorder(Adapter);
     if (Adapter->RxNblPool)
         NdisFreeNetBufferListPool(Adapter->RxNblPool);
 

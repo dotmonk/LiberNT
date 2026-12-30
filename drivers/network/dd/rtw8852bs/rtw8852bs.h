@@ -14,6 +14,7 @@
 #include <ntddsd.h>
 
 #include "reg.h"
+#include "reorder.h"
 
 #define RTW_TAG                         'B88R'
 
@@ -331,7 +332,9 @@ typedef struct _RTW_ADAPTER
     BOOLEAN PmfActive;
     BOOLEAN SoftwareCrypto;
     BOOLEAN MgmtKeyValid;
-    ULONGLONG DataRxPn;
+    ULONG PairwiseGeneration;
+    ULONGLONG DataRxPn[RTW_RX_REPLAY_COUNTERS];
+    RTW_REORDER Reorder[RTW_REORDER_TIDS];
     BOOLEAN GroupKeyValid[4];
     UCHAR GroupKey[4][16];
     ULONGLONG GroupRxPn[4];
@@ -700,7 +703,23 @@ RtwReceiveData(
     _In_reads_bytes_(Length) const UCHAR *Frame,
     _In_ ULONG Length,
     _In_ LONG Rssi,
-    _In_ ULONG Rate);
+    _In_ ULONG Rate,
+    _In_ ULONG KeyGeneration,
+    _In_ ULONGLONG PacketNumber);
+
+VOID
+RtwReceiveBar(
+    _In_ PRTW_ADAPTER Adapter,
+    _In_reads_bytes_(Length) const UCHAR *Frame,
+    _In_ ULONG Length);
+
+VOID
+RtwExpireReorder(
+    _In_ PRTW_ADAPTER Adapter);
+
+VOID
+RtwDiscardReorder(
+    _In_ PRTW_ADAPTER Adapter);
 
 VOID
 RtwIndicateLinkState(
