@@ -1,7 +1,7 @@
 
 include_directories(
-    ${REACTOS_SOURCE_DIR}/modules/rostests/apitests/include
-    ${REACTOS_SOURCE_DIR}/drivers/network/dd/rtw8852bs)
+    ${LIBERNT_SOURCE_DIR}/modules/rostests/apitests/include
+    ${LIBERNT_SOURCE_DIR}/drivers/network/dd/rtw8852bs)
 
 add_executable(rtw8852be_unittest PciBd.c testlist.c)
 set_module_type(rtw8852be_unittest win32cui)
