@@ -91,6 +91,28 @@ START_TEST(PciTx)
     ok_int(RtwPciSlotBusy(Busy, 0), TRUE);
     RtwPciReleaseSlot(Busy, 255);
     ok_hex(Busy[7], 0);
+
+    ok_int(RtwPciRingHasRoom(Busy, 0, 256), FALSE);
+    ok_int(RtwPciRingHasRoom(Busy, 30, 256), FALSE);
+    ok_int(RtwPciRingHasRoom(Busy, 29, 256), TRUE);
+    ok_int(RtwPciRingHasRoom(Busy, 255, 256), FALSE);
+    ok_int(RtwPciRingHasRoom(Busy, 31, 32), FALSE);
+    RtwPciReleaseSlot(Busy, 0);
+    ok_int(RtwPciRingHasRoom(Busy, 255, 256), TRUE);
+    ok_int(RtwPciRingHasRoom(Busy, 31, 32), FALSE);
+    RtwPciReleaseSlot(Busy, 31);
+    ok_int(RtwPciRingHasRoom(Busy, 31, 32), TRUE);
+
+    for (i = 0; i < 255; i++)
+    {
+        ok(RtwPciRingHasRoom(Busy, i, 256), "no room for frame %lu\n", i);
+        RtwPciTakeSlot(Busy, i);
+    }
+    ok_int(RtwPciRingHasRoom(Busy, 255, 256), FALSE);
+
+    for (i = 0; i < RTW_PCI_CH12_RING; i++)
+        ok(!RtwPciWaitsForFetch(i), "ring %lu waits for the fetch\n", i);
+    ok_int(RtwPciWaitsForFetch(RTW_PCI_CH12_RING), TRUE);
 }
 
 START_TEST(TxRts)

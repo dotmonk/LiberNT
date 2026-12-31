@@ -16,6 +16,7 @@
 #define RTW_PCI_WP_INFO_LENGTH          8
 #define RTW_PCI_TXWP_VALID              0x8000
 #define RTW_PCI_RING_NONE               0xFF
+#define RTW_PCI_CH12_RING               6
 
 static __inline
 VOID
@@ -99,6 +100,24 @@ RtwPciReleaseSlot(
     _In_ ULONG Slot)
 {
     InterlockedAnd(&Map[Slot / 32], ~(LONG)(1UL << (Slot % 32)));
+}
+
+static __inline
+BOOLEAN
+RtwPciRingHasRoom(
+    _In_ const volatile LONG *Map,
+    _In_ ULONG Slot,
+    _In_ ULONG Length)
+{
+    return !RtwPciSlotBusy(Map, Slot) && !RtwPciSlotBusy(Map, (Slot + 1) % Length);
+}
+
+static __inline
+BOOLEAN
+RtwPciWaitsForFetch(
+    _In_ ULONG Ring)
+{
+    return Ring == RTW_PCI_CH12_RING;
 }
 
 #endif

@@ -11,7 +11,6 @@
 #define NDEBUG
 #include <debug.h>
 
-#define RTW_PCI_CH12_RING                6
 #define RTW_PCI_RXQ                      0
 #define RTW_PCI_RPQ                      1
 #define RTW_PCI_RXBD_INFO_LENGTH         4
@@ -469,6 +468,8 @@ RtwPciKick(
 
     Ring->Wp = (USHORT)((Ring->Wp + 1) % Ring->Length);
     RtwWrite16(Adapter, Tx->Idx, Ring->Wp);
+    if (!RtwPciWaitsForFetch(Index))
+        return STATUS_SUCCESS;
 
     for (Elapsed = 0; ; Elapsed += 10)
     {
@@ -569,7 +570,7 @@ RtwPciWritePacket(
     Slot = Ring->Wp;
     Start = KeQueryInterruptTime();
     Timeout.QuadPart = -10LL * 1000;
-    while (RtwPciSlotBusy(Ring->Busy, Slot))
+    while (!RtwPciRingHasRoom(Ring->Busy, Slot, Ring->Length))
     {
         if (Adapter->IoError || KeQueryInterruptTime() - Start >= RTW_PCI_TX_RELEASE_TIMEOUT)
         {
@@ -577,7 +578,7 @@ RtwPciWritePacket(
             return STATUS_DEVICE_BUSY;
         }
         RtwPciServiceReleases(Adapter);
-        if (RtwPciSlotBusy(Ring->Busy, Slot))
+        if (!RtwPciRingHasRoom(Ring->Busy, Slot, Ring->Length))
             KeWaitForSingleObject(&Adapter->PciReleaseEvent, Executive, KernelMode, FALSE, &Timeout);
     }
 
