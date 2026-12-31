@@ -180,6 +180,7 @@ typedef enum _RTW_COMMAND
 #define RTW_PCI_TX_RINGS                7
 #define RTW_PCI_RX_RINGS                2
 #define RTW_PCI_TX_RING_LENGTH          32
+#define RTW_PCI_TX_DATA_RING_LENGTH     256
 #define RTW_PCI_RXQ_RING_LENGTH         128
 #define RTW_PCI_RPQ_RING_LENGTH         32
 #define RTW_PCI_RX_BUFFER_SIZE          (11454 + 40 + 4)
@@ -198,7 +199,7 @@ typedef struct _RTW_PCI_RING
     ULONG BufferSize;
     USHORT Length;
     USHORT Wp;
-    volatile ULONG Busy;
+    volatile LONG Busy[RTW_PCI_TX_DATA_RING_LENGTH / 32];
 } RTW_PCI_RING, *PRTW_PCI_RING;
 
 typedef struct _RTW_ADAPTER

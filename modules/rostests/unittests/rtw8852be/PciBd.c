@@ -46,6 +46,7 @@ START_TEST(PciTx)
 {
     static const UCHAR AddrInfo[] = { 0x64, 0x00, 0x81, 0x84, 0x90, 0x78, 0x56, 0x34 };
     UCHAR Info[RTW_PCI_ADDR_INFO_LENGTH];
+    volatile LONG Busy[8] = { 0 };
     USHORT Sequence;
     UCHAR Qsel;
     ULONG i;
@@ -74,6 +75,22 @@ START_TEST(PciTx)
     RtwPciParseRelease(0x00001F00, &Sequence, &Qsel);
     ok_int(Sequence, 0);
     ok_int(Qsel, 0x1F);
+
+    RtwPciTakeSlot(Busy, 0);
+    RtwPciTakeSlot(Busy, 31);
+    RtwPciTakeSlot(Busy, 32);
+    RtwPciTakeSlot(Busy, 255);
+    ok_hex(Busy[0], 0x80000001);
+    ok_hex(Busy[1], 0x00000001);
+    ok_hex(Busy[7], 0x80000000);
+    ok_int(RtwPciSlotBusy(Busy, 32), TRUE);
+    ok_int(RtwPciSlotBusy(Busy, 64), FALSE);
+    ok_int(RtwPciSlotBusy(Busy, 255), TRUE);
+    RtwPciReleaseSlot(Busy, 32);
+    ok_int(RtwPciSlotBusy(Busy, 32), FALSE);
+    ok_int(RtwPciSlotBusy(Busy, 0), TRUE);
+    RtwPciReleaseSlot(Busy, 255);
+    ok_hex(Busy[7], 0);
 }
 
 START_TEST(TxRts)

@@ -74,4 +74,31 @@ RtwPciParseRelease(
     *Qsel = (UCHAR)((Report >> 8) & 0x1F);
 }
 
+static __inline
+BOOLEAN
+RtwPciSlotBusy(
+    _In_ const volatile LONG *Map,
+    _In_ ULONG Slot)
+{
+    return (Map[Slot / 32] & (LONG)(1UL << (Slot % 32))) != 0;
+}
+
+static __inline
+VOID
+RtwPciTakeSlot(
+    _Inout_ volatile LONG *Map,
+    _In_ ULONG Slot)
+{
+    InterlockedOr(&Map[Slot / 32], (LONG)(1UL << (Slot % 32)));
+}
+
+static __inline
+VOID
+RtwPciReleaseSlot(
+    _Inout_ volatile LONG *Map,
+    _In_ ULONG Slot)
+{
+    InterlockedAnd(&Map[Slot / 32], ~(LONG)(1UL << (Slot % 32)));
+}
+
 #endif

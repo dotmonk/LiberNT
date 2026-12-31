@@ -212,7 +212,7 @@ RtwPciAllocateRings(
     for (i = 0; i < RTW_PCI_TX_RINGS; i++)
     {
         Ring = &Adapter->PciTx[i];
-        Ring->Length = RTW_PCI_TX_RING_LENGTH;
+        Ring->Length = (i == 0) ? RTW_PCI_TX_DATA_RING_LENGTH : RTW_PCI_TX_RING_LENGTH;
         if (!RtwPciAllocate(Adapter, Ring->Length * RTW_PCI_BD_LENGTH, &Ring->Descriptors, &Ring->DescriptorsPa))
             return STATUS_INSUFFICIENT_RESOURCES;
     }
@@ -351,7 +351,7 @@ RtwPciResetRings(
         Tx = &RtwPciTxChannels[i];
         Ring = &Adapter->PciTx[i];
         Ring->Wp = 0;
-        Ring->Busy = 0;
+        RtlZeroMemory((PVOID)Ring->Busy, sizeof(Ring->Busy));
         RtwWrite16(Adapter, Tx->Num, Ring->Length);
         RtwWrite32(Adapter, Tx->Bdram,
                    Tx->BdramStart | ((ULONG)Tx->BdramMax << 8) | ((ULONG)Tx->BdramMin << 16));
@@ -506,7 +506,7 @@ RtwPciProcessReleases(
         Index = RtwPciQselToRing(Qsel);
         if (Index < RTW_PCI_CH12_RING && Sequence < Adapter->PciTx[Index].Length)
         {
-            InterlockedAnd((volatile LONG *)&Adapter->PciTx[Index].Busy, ~(LONG)(1UL << Sequence));
+            RtwPciReleaseSlot(Adapter->PciTx[Index].Busy, Sequence);
             KeSetEvent(&Adapter->PciReleaseEvent, IO_NETWORK_INCREMENT, FALSE);
         }
     }
@@ -569,15 +569,15 @@ RtwPciWritePacket(
     Slot = Ring->Wp;
     Start = KeQueryInterruptTime();
     Timeout.QuadPart = -10LL * 1000;
-    while (Ring->Busy & (1UL << Slot))
+    while (RtwPciSlotBusy(Ring->Busy, Slot))
     {
         if (Adapter->IoError || KeQueryInterruptTime() - Start >= RTW_PCI_TX_RELEASE_TIMEOUT)
         {
-            DPRINT1("RTW8852BE: no release for channel %u slot %lu, busy %08lx\n", Channel, Slot, Ring->Busy);
+            DPRINT1("RTW8852BE: no release for channel %u slot %lu\n", Channel, Slot);
             return STATUS_DEVICE_BUSY;
         }
         RtwPciServiceReleases(Adapter);
-        if (Ring->Busy & (1UL << Slot))
+        if (RtwPciSlotBusy(Ring->Busy, Slot))
             KeWaitForSingleObject(&Adapter->PciReleaseEvent, Executive, KernelMode, FALSE, &Timeout);
     }
 
@@ -592,7 +592,7 @@ RtwPciWritePacket(
                       WdAddress + RTW_PCI_TX_WD_SPACE);
     RtlCopyMemory(Wd + RTW_PCI_TX_WD_SPACE, Adapter->TxBuffer + Header, Length - Header);
 
-    InterlockedOr((volatile LONG *)&Ring->Busy, (LONG)(1UL << Slot));
+    RtwPciTakeSlot(Ring->Busy, Slot);
     return RtwPciKick(Adapter, Index,
                       (USHORT)(Header + RTW_PCI_WP_INFO_LENGTH + RTW_PCI_ADDR_INFO_LENGTH), WdAddress);
 }
