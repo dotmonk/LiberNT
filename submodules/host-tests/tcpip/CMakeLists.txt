@@ -28,14 +28,16 @@ target_compile_definitions(tcpip_initial_rto PRIVATE
 target_compile_features(tcpip_initial_rto PRIVATE c_std_11)
 add_test(NAME tcpip.initial_rto COMMAND tcpip_initial_rto)
 
+file(STRINGS "${options}" window REGEX "^#define (LWIP_WND_SCALE |TCP_RCV_SCALE |TCP_WND )")
+string(REPLACE ";" "\n" window "${window}")
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/wire/lwipopts.h" CONTENT "${timers}\n${window}\n")
 add_executable(tcpip_join_wire join-wire.c "${tcpip}/../inet/mptcp_wire.c"
     "${tcpip}/ip/stream/initial-rto.c"
     "${core}/tcp.c" "${core}/tcp_out.c" "${core}/tcp_in.c"
     "${core}/pbuf.c" "${core}/mem.c" "${core}/memp.c" "${core}/inet_chksum.c" "${core}/def.c")
-target_include_directories(tcpip_join_wire PRIVATE stream "${tcpip}/../inet"
+target_include_directories(tcpip_join_wire PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/wire" stream "${tcpip}/../inet"
     "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}" "${tcpip}/lwip/src/include")
 target_compile_definitions(tcpip_join_wire PRIVATE LWIP_HOOK_FILENAME="wire-hooks.h"
-    LWIP_WND_SCALE=1 TCP_RCV_SCALE=4 "TCP_WND=(512*1024)"
     NO_SYS=1 SYS_LIGHTWEIGHT_PROT=0 LWIP_TIMERS=0 LWIP_SOCKET=0 LWIP_NETCONN=0
     MEM_LIBC_MALLOC=1 MEMP_MEM_MALLOC=1 LWIP_STATS=0 LWIP_DONT_PROVIDE_BYTEORDER_FUNCTIONS)
 target_compile_features(tcpip_join_wire PRIVATE c_std_11)

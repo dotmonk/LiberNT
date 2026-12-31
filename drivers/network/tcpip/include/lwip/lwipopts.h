@@ -120,8 +120,8 @@ unsigned int Random(void);
 #define TCP_MSS                         1460
 
 #define LWIP_WND_SCALE                  1
-#define TCP_RCV_SCALE                   4
-#define TCP_WND                         (512 * 1024)
+#define TCP_RCV_SCALE                   8
+#define TCP_WND                         (2 * 1024 * 1024)
 
 #define TCP_SND_BUF                     (512 * 1024)
 

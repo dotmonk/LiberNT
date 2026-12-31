@@ -255,8 +255,8 @@ static void CheckWindowUpdate(void)
     Pcb->rcv_ann_right_edge = Pcb->rcv_nxt + Pcb->rcv_wnd;
     TCP_REG_ACTIVE(Pcb);
     Responses = 0;
-    for (unsigned i = 0; i < 8; ++i)
-        tcp_recved(Pcb, TCP_WND / 32);
+    for (unsigned i = 0; i < 16; ++i)
+        tcp_recved(Pcb, TCP_WND / 64);
     HOST_CHECK(Responses == 1);
     HOST_CHECK(Pcb->rcv_wnd == TCP_WND);
     HOST_CHECK(lwip_ntohs(Response.wnd) == TCP_WND >> TCP_RCV_SCALE);
@@ -267,6 +267,38 @@ static void CheckWindowUpdate(void)
     HOST_CHECK(Responses == 1);
     HOST_CHECK(lwip_ntohs(Response.wnd) == TCP_WND_UPDATE_THRESHOLD >> TCP_RCV_SCALE);
     tcp_abandon(Pcb, 0);
+}
+
+static void CheckReceiveWindow(void)
+{
+    static const unsigned char Scaled[] = {2, 4, 5, 180, 1, 3, 3, 7};
+    static const unsigned char Offered[] = {1, 3, 3, 8};
+    struct tcp_pcb *Server = tcp_new();
+    err_t Result;
+
+    if (!Server)
+        abort();
+    Result = tcp_bind(Server, ip_current_dest_addr(), 443);
+    HOST_CHECK(Result == ERR_OK);
+    Server = tcp_listen(Server);
+    HOST_CHECK(Server != NULL);
+    if (!Server)
+        abort();
+    Deliver(Scaled, sizeof(Scaled), sizeof(Scaled), 443);
+    HOST_CHECK(TCPH_FLAGS(&Response) == (TCP_SYN | TCP_ACK));
+    HOST_CHECK(!memcmp(Wire + 4, Offered, sizeof(Offered)));
+    HOST_CHECK(lwip_ntohs(Response.wnd) == 0xffff);
+    HOST_CHECK(tcp_active_pcbs != NULL);
+    if (tcp_active_pcbs)
+    {
+        Result = tcp_send_empty_ack(tcp_active_pcbs);
+        HOST_CHECK(Result == ERR_OK);
+        HOST_CHECK(TCPH_FLAGS(&Response) == TCP_ACK);
+        HOST_CHECK((u32_t)lwip_ntohs(Response.wnd) << Offered[3] == 2 * 1024 * 1024);
+        tcp_abandon(tcp_active_pcbs, 0);
+    }
+    Result = tcp_close(Server);
+    HOST_CHECK(Result == ERR_OK);
 }
 
 int main(void)
@@ -321,5 +353,6 @@ int main(void)
     CheckMss(10, 16384, 65535, 1460, 1460);
     CheckMss(10, 1500, 0, 1460, 1460);
     CheckWindowUpdate();
+    CheckReceiveWindow();
     return HOST_CHECK_DONE();
 }
