@@ -2045,7 +2045,9 @@ RtwDoConnect(
             Adapter->CurrentPhyType = Vht ? dot11_phy_type_vht :
                                       (Adapter->HtEnabled ? dot11_phy_type_ht : dot11_phy_type_erp);
             RtwVifSetLink(Adapter, Bss->Bssid, TRUE, Adapter->AssociationId, Bss->BeaconPeriod);
-            RtwVifSetRates(Adapter, RtwBssRateMask(Bss), HtMcs, Vht);
+            RtwVifSetRates(Adapter, RtwBssRateMask(Bss), HtMcs,
+                           RtwHtShortGi(RtwFindIe(Bss->Ies, Bss->IeLength, DOT11_IE_HT_CAPABILITIES), Adapter->ChannelWidth),
+                           Vht);
         }
         RtwSetRxFilter(Adapter, FALSE);
         RtwIndicateAssociationCompletion(Adapter, Bss->Bssid, DOT11_ASSOC_STATUS_SUCCESS);

@@ -119,8 +119,6 @@
 #define DOT11_IE_RSN                    48
 #define DOT11_IE_TIMEOUT_INTERVAL       56
 #define DOT11_IE_EXT_RATES              50
-#define RTW_RATE_MASK_CCK               0x00F
-#define RTW_RATE_MASK_OFDM              0xFF0
 #define DOT11_IE_VENDOR                 221
 
 #define RTW_BB_GAIN_BANDS               8
@@ -802,4 +800,5 @@ RtwVifSetRates(
     _In_ PRTW_ADAPTER Adapter,
     _In_ ULONG RateMask,
     _In_ USHORT HtMcs,
+    _In_ BOOLEAN ShortGi,
     _In_opt_ const UCHAR* VhtCapabilities);

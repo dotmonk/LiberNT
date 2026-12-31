@@ -174,6 +174,20 @@ START_TEST(HtIe)
     ok_int(Wmm[3], 0x50);
     ok_int(Wmm[4], 0xF2);
     ok_int(Wmm[5], 0x02);
+
+    ok_hex(RtwLegacyRaMask(0xFFF, TRUE), 0x015);
+    ok_hex(RtwLegacyRaMask(0xFF0, TRUE), 0x010);
+    ok_hex(RtwLegacyRaMask(0xFFF, FALSE), 0xFF5);
+    ok_hex(RtwLegacyRaMask(0x00F, FALSE), 0x00F);
+
+    RtwAppendHtCapabilities(Ie, RTW_HT_CAP_SGI_20, 0, 0);
+    ok_int(RtwHtShortGi(Ie, RTW_WIDTH_20), TRUE);
+    ok_int(RtwHtShortGi(Ie, RTW_WIDTH_40), FALSE);
+    ok_int(RtwHtShortGi(Ie, RTW_WIDTH_80), FALSE);
+    RtwAppendHtCapabilities(Ie, RTW_HT_CAP_SGI_40, 0, 0);
+    ok_int(RtwHtShortGi(Ie, RTW_WIDTH_20), FALSE);
+    ok_int(RtwHtShortGi(Ie, RTW_WIDTH_40), TRUE);
+    ok_int(RtwHtShortGi(NULL, RTW_WIDTH_20), FALSE);
 }
 
 START_TEST(VhtIe)

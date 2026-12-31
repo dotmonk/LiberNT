@@ -27,6 +27,10 @@
                                          RTW_HT_CAP_SGI_40)
 #define RTW_HT_AMPDU_PARAMS_DEFAULT     0x03
 #define RTW_HT_MCS_2SS                  0xFFFF
+#define RTW_RATE_MASK_CCK               0x00F
+#define RTW_RATE_MASK_OFDM              0xFF0
+#define RTW_RA_MASK_SUBCCK              0x005
+#define RTW_RA_MASK_SUBOFDM             0x010
 #define RTW_RA_MODE_HT                  0x4
 #define RTW_RA_HT_1SS_SHIFT             12
 #define RTW_RA_HT_2SS_SHIFT             24
@@ -166,6 +170,32 @@ RtwLinkSpeed(
     if (Width == RTW_WIDTH_40)
         return Vht ? 400000000ULL : 300000000ULL;
     return Vht ? 173300000ULL : 144400000ULL;
+}
+
+static __inline
+ULONG
+RtwLegacyRaMask(
+    _In_ ULONG RateMask,
+    _In_ BOOLEAN HighThroughput)
+{
+    if (HighThroughput)
+        return RateMask & (RTW_RA_MASK_SUBOFDM | RTW_RA_MASK_SUBCCK);
+    if (RateMask & RTW_RATE_MASK_OFDM)
+        return RateMask & (RTW_RATE_MASK_OFDM | RTW_RA_MASK_SUBCCK);
+    return RateMask & RTW_RATE_MASK_CCK;
+}
+
+static __inline
+BOOLEAN
+RtwHtShortGi(
+    _In_reads_bytes_opt_(2 + RTW_HT_CAP_IE_LENGTH) const UCHAR *Capabilities,
+    _In_ UCHAR Width)
+{
+    if (!Capabilities || Capabilities[1] < RTW_HT_CAP_IE_LENGTH)
+        return FALSE;
+    if (Width == RTW_WIDTH_40)
+        return (Capabilities[2] & RTW_HT_CAP_SGI_40) != 0;
+    return Width == RTW_WIDTH_20 && (Capabilities[2] & RTW_HT_CAP_SGI_20) != 0;
 }
 
 static __inline

@@ -50,7 +50,6 @@
 
 #define RTW_RA_MODE_CCK                 RTW_BIT(0)
 #define RTW_RA_MODE_OFDM                RTW_BIT(1)
-#define RTW_RA_MASK_SUBCCK              0x5
 #define RTW_H2C_RA_W0_MODE_SHIFT        1
 #define RTW_H2C_RA_W0_BW_SHIFT          6
 #define RTW_H2C_RA_W0_MACID_SHIFT       8
@@ -452,12 +451,13 @@ RtwVifSetRates(
     _In_ PRTW_ADAPTER Adapter,
     _In_ ULONG RateMask,
     _In_ USHORT HtMcs,
+    _In_ BOOLEAN ShortGi,
     _In_opt_ const UCHAR* VhtCapabilities)
 {
     UCHAR Data[16];
     ULONG Mode = 0;
-    ULONG Flags = 0;
-    ULONGLONG Mask = 0;
+    ULONG Flags = ShortGi ? RTW_H2C_RA_W0_SGI : 0;
+    ULONGLONG Mask = RtwLegacyRaMask(RateMask, VhtCapabilities || HtMcs);
     UCHAR Lowest = 0;
     NTSTATUS Status;
 
@@ -465,14 +465,7 @@ RtwVifSetRates(
     if (RateMask & RTW_RATE_MASK_CCK)
         Mode |= RTW_RA_MODE_CCK;
     if (RateMask & RTW_RATE_MASK_OFDM)
-    {
         Mode |= RTW_RA_MODE_OFDM;
-        Mask = RateMask & (RTW_RATE_MASK_OFDM | RTW_RA_MASK_SUBCCK);
-    }
-    else
-    {
-        Mask = RateMask & RTW_RATE_MASK_CCK;
-    }
     if (VhtCapabilities)
     {
         USHORT McsMap = VhtCapabilities[6] | ((USHORT)VhtCapabilities[7] << 8);
@@ -483,14 +476,14 @@ RtwVifSetRates(
             Flags |= RTW_H2C_RA_W0_SGI;
         if (VhtCapabilities[2] & RTW_VHT_CAP_RX_LDPC)
             Flags |= RTW_H2C_RA_W0_LDPC;
-        if (Mask >> RTW_RA_HT_2SS_SHIFT)
-            Flags |= 1UL << RTW_H2C_RA_W0_SS_NUM_SHIFT;
     }
     else if (HtMcs)
     {
         Mode |= RTW_RA_MODE_HT;
         Mask |= RtwHtRaMask(HtMcs);
     }
+    if (Mask >> RTW_RA_HT_2SS_SHIFT)
+        Flags |= 1UL << RTW_H2C_RA_W0_SS_NUM_SHIFT;
     if (!Mask)
         return STATUS_NOT_SUPPORTED;
 
