@@ -359,6 +359,8 @@ RtwMiniportInitializeEx(
         return NDIS_STATUS_RESOURCES;
 
     Adapter->HwKeySlot = RTW_HW_KEY_NONE;
+    Adapter->HwTxKeySlot = RTW_HW_KEY_NONE;
+    Adapter->HwKeyAckSlot = RTW_HW_KEY_NONE;
     Adapter->MiniportAdapterHandle = MiniportAdapterHandle;
     NdisAllocateSpinLock(&Adapter->Lock);
     NdisAllocateSpinLock(&Adapter->TxQueueLock);

@@ -95,7 +95,8 @@ RtwTxFrame(
     _In_ PRTW_ADAPTER Adapter,
     _In_reads_bytes_(Length) const UCHAR *Frame,
     _In_ ULONG Length,
-    _In_ BOOLEAN Management)
+    _In_ BOOLEAN Management,
+    _In_ UCHAR KeySlot)
 {
     PUCHAR Wd = Adapter->TxBuffer;
     ULONG Body3 = 0, Info1 = 0, Info2 = 0;
@@ -136,8 +137,12 @@ RtwTxFrame(
         NdisReleaseSpinLock(&Adapter->Lock);
     }
 
+    Info2 |= RtwTxSecInfo(KeySlot);
+
     RtlZeroMemory(Wd, RTW_WD_LENGTH);
     RtwPutLe32(Wd,
+               (KeySlot == RTW_HW_KEY_NONE ? 0 :
+                (RtwFrameHeaderLength(Frame, Length) / 2) << RTW_WD_BODY0_HDR_LEN_SHIFT) |
                RTW_WD_BODY0_WD_INFO_EN |
                ((ULONG)Channel << RTW_WD_BODY0_CHANNEL_DMA_SHIFT) |
                RTW_WD_BODY0_STF_MODE |
@@ -177,32 +182,50 @@ RtwTxFrame(
 }
 
 static
-VOID
-RtwSoftwareEncrypt(
+NTSTATUS
+RtwProtectData(
     _In_ PRTW_ADAPTER Adapter,
     _Inout_updates_bytes_(*Length + RSNA_CCMP_HDR_LEN + RSNA_CCMP_MIC_LEN) PUCHAR Frame,
-    _Inout_ PULONG Length)
+    _Inout_ PULONG Length,
+    _In_ BOOLEAN Exempt,
+    _Out_ PUCHAR KeySlot)
 {
+    RTW_TX_PROTECTION Protection;
     ULONG HeaderLength, BodyLength;
     ULONGLONG Pn = 0;
     UCHAR Tk[16];
-    BOOLEAN Valid;
 
-    if ((Frame[0] & DOT11_FC0_TYPE_MASK) != DOT11_FC0_TYPE_DATA || (Frame[4] & 0x01))
-        return;
+    *KeySlot = RTW_HW_KEY_NONE;
 
     NdisAcquireSpinLock(&Adapter->Lock);
-    Valid = Adapter->SoftwareCrypto && Adapter->MgmtKeyValid;
-    if (Valid)
+    Protection = RtwTxProtection(Frame, Adapter->LinkState == RtwLinkAssociated, Exempt,
+                                 Adapter->SoftwareCrypto, Adapter->MgmtKeyValid,
+                                 RtwTxHwKeyCurrent(Adapter->HwTxKeySlot, Adapter->HwKeyGeneration,
+                                                   Adapter->PairwiseGeneration));
+    if (Protection == RtwTxHardware)
+    {
+        Pn = ++Adapter->MgmtTxPn;
+        *KeySlot = Adapter->HwTxKeySlot;
+    }
+    else if (Protection == RtwTxSoftware)
     {
         Pn = ++Adapter->MgmtTxPn;
         RtlCopyMemory(Tk, Adapter->MgmtTk, sizeof(Tk));
     }
     NdisReleaseSpinLock(&Adapter->Lock);
-    if (!Valid)
-        return;
+
+    if (Protection == RtwTxClear)
+        return STATUS_SUCCESS;
+    if (Protection == RtwTxRefuse)
+        return STATUS_ACCESS_DENIED;
 
     HeaderLength = RtwFrameHeaderLength(Frame, *Length);
+    if (Protection == RtwTxHardware)
+    {
+        RtwInsertCcmpHeader(Frame, HeaderLength, Length, Pn);
+        return STATUS_SUCCESS;
+    }
+
     BodyLength = *Length - HeaderLength;
     RtlMoveMemory(Frame + HeaderLength + RSNA_CCMP_HDR_LEN, Frame + HeaderLength, BodyLength);
     Frame[1] |= DOT11_FC1_PROTECTED;
@@ -211,6 +234,7 @@ RtwSoftwareEncrypt(
                     Frame + HeaderLength);
     RtlSecureZeroMemory(Tk, sizeof(Tk));
     *Length += RSNA_CCMP_HDR_LEN + RSNA_CCMP_MIC_LEN;
+    return STATUS_SUCCESS;
 }
 
 NTSTATUS
@@ -221,6 +245,8 @@ RtwSendNetBuffer(
 {
     ULONG Length = NET_BUFFER_DATA_LENGTH(NetBuffer);
     PUCHAR Storage = Adapter->TxFrame, Data;
+    NTSTATUS Status;
+    UCHAR KeySlot;
 
     if (Length < DOT11_HEADER_LENGTH || Length > RTW_MAX_80211_FRAME)
         return STATUS_INVALID_PARAMETER;
@@ -233,9 +259,10 @@ RtwSendNetBuffer(
 
     if (Adapter->TxAgg.Qos)
         RtwInsertQosControl(Storage, &Length);
-    if (!Exempt)
-        RtwSoftwareEncrypt(Adapter, Storage, &Length);
+    Status = RtwProtectData(Adapter, Storage, &Length, Exempt, &KeySlot);
+    if (!NT_SUCCESS(Status))
+        return Status;
 
     Adapter->TxBytes += Length;
-    return RtwTxFrame(Adapter, Storage, Length, FALSE);
+    return RtwTxFrame(Adapter, Storage, Length, FALSE, KeySlot);
 }

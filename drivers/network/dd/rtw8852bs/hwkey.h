@@ -16,11 +16,26 @@
 #define RTW_SEC_CAM_TYPE_CCMP128        6
 #define RTW_ADDR_CAM_SEC_NORMAL         2
 
+#define RTW_WD_BODY0_HDR_LEN_SHIFT      11
+#define RTW_WD_INFO2_SEC_TYPE_SHIFT     9
+#define RTW_WD_INFO2_SEC_HW_ENC         0x00000100UL
+
+#define RTW_H2C_CL_MAC_SEC_CAM          10
+#define RTW_H2C_FUNC_SEC_CAM_UPD        1
+
 #define RTW_RXD0_LONG                   0x80000000UL
 #define RTW_RXD3_SW_DEC                 0x00000002UL
 #define RTW_RXD3_HW_DEC                 0x00000004UL
 #define RTW_RXD3_CRC_ERR                0x00000200UL
 #define RTW_RXD3_ICV_ERR                0x00000400UL
+
+typedef enum _RTW_TX_PROTECTION
+{
+    RtwTxClear,
+    RtwTxSoftware,
+    RtwTxHardware,
+    RtwTxRefuse
+} RTW_TX_PROTECTION;
 
 static __inline
 UCHAR
@@ -70,6 +85,77 @@ RtwRxHwKeySlot(
         return RTW_HW_KEY_NONE;
     }
     return (UCHAR)(Word5 & 0xFF);
+}
+
+static __inline
+RTW_TX_PROTECTION
+RtwTxProtection(
+    _In_reads_bytes_(24) const UCHAR *Frame,
+    _In_ BOOLEAN Linked,
+    _In_ BOOLEAN Exempt,
+    _In_ BOOLEAN Required,
+    _In_ BOOLEAN KeyValid,
+    _In_ BOOLEAN HwKeyCurrent)
+{
+    if (!Linked)
+        return RtwTxRefuse;
+    if ((Frame[0] & 0x0C) != 0x08 || Exempt || !Required)
+        return RtwTxClear;
+    if (!KeyValid || (Frame[4] & 0x01))
+        return RtwTxRefuse;
+    return HwKeyCurrent ? RtwTxHardware : RtwTxSoftware;
+}
+
+static __inline
+BOOLEAN
+RtwTxHwKeyCurrent(
+    _In_ UCHAR Slot,
+    _In_reads_(RTW_HW_KEY_SLOTS) const ULONG *SlotGeneration,
+    _In_ ULONG Generation)
+{
+    return Slot < RTW_HW_KEY_SLOTS && Generation && SlotGeneration[Slot] == Generation;
+}
+
+static __inline
+ULONG
+RtwTxSecInfo(
+    _In_ UCHAR Slot)
+{
+    if (Slot >= RTW_HW_KEY_SLOTS)
+        return 0;
+    return ((ULONG)RTW_SEC_CAM_TYPE_CCMP128 << RTW_WD_INFO2_SEC_TYPE_SHIFT) | RTW_WD_INFO2_SEC_HW_ENC | Slot;
+}
+
+static __inline
+BOOLEAN
+RtwIsSecCamAck(
+    _In_ ULONG Ack,
+    _In_ UCHAR Sequence)
+{
+    return Ack == (1 | (RTW_H2C_CL_MAC_SEC_CAM << 2) | (RTW_H2C_FUNC_SEC_CAM_UPD << 8) | ((ULONG)Sequence << 24));
+}
+
+static __inline
+VOID
+RtwInsertCcmpHeader(
+    _Inout_updates_bytes_(*Length + 8) PUCHAR Frame,
+    _In_ ULONG HeaderLength,
+    _Inout_ PULONG Length,
+    _In_ ULONGLONG Pn)
+{
+    PUCHAR Header = Frame + HeaderLength;
+
+    RtlMoveMemory(Header + 8, Header, *Length - HeaderLength);
+    Frame[1] |= 0x40;
+    Header[0] = (UCHAR)Pn;
+    Header[1] = (UCHAR)(Pn >> 8);
+    Header[2] = 0;
+    Header[3] = 0x20;
+    Header[4] = (UCHAR)(Pn >> 16);
+    Header[5] = (UCHAR)(Pn >> 24);
+    Header[6] = (UCHAR)(Pn >> 32);
+    Header[7] = (UCHAR)(Pn >> 40);
+    *Length += 8;
 }
 
 static __inline

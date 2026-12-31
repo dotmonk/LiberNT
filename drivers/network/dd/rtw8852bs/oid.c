@@ -410,6 +410,8 @@ RtwClearKeys(
     NdisAcquireSpinLock(&Adapter->Lock);
     Adapter->MgmtKeyValid = FALSE;
     Adapter->HwKeySlot = RTW_HW_KEY_NONE;
+    Adapter->HwTxKeySlot = RTW_HW_KEY_NONE;
+    Adapter->HwKeyAckSlot = RTW_HW_KEY_NONE;
     RtlZeroMemory(Adapter->HwKeyGeneration, sizeof(Adapter->HwKeyGeneration));
     Adapter->IgtkValid = FALSE;
     RtlZeroMemory(Adapter->GroupKeyValid, sizeof(Adapter->GroupKeyValid));

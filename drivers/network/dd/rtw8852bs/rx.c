@@ -16,6 +16,8 @@
 #define RTW_PPDU_RX_CNT_SIZE            96
 #define RTW_RX_AGG_ALIGNMENT            8
 #define RTW_C2H_HEADER_LENGTH           8
+#define RTW_C2H_CL_INFO                 0
+#define RTW_C2H_FUNC_DONE_ACK           1
 
 NTSTATUS
 RtwSendH2c(
@@ -93,6 +95,24 @@ RtwHandleC2h(
     C2hLength = RtwLe32(Data + 4) & 0x3FFF;
 
     Adapter->C2hCount++;
+#if defined(RTW_BUS_PCIE)
+    if (Category == RTW_H2C_CAT_MAC && Class == RTW_C2H_CL_INFO && Function == RTW_C2H_FUNC_DONE_ACK &&
+        Length >= RTW_C2H_HEADER_LENGTH + 4)
+    {
+        UCHAR Slot = RTW_HW_KEY_NONE;
+
+        NdisAcquireSpinLock(&Adapter->Lock);
+        if (RtwIsSecCamAck(RtwLe32(Data + 8), Adapter->HwKeyAckSequence))
+        {
+            Slot = Adapter->HwKeyAckSlot;
+            Adapter->HwTxKeySlot = Slot;
+            Adapter->HwKeyAckSlot = RTW_HW_KEY_NONE;
+        }
+        NdisReleaseSpinLock(&Adapter->Lock);
+        if (Slot != RTW_HW_KEY_NONE)
+            DPRINT1("RTW8852BS: encrypting in hardware with key slot %u\n", Slot);
+    }
+#endif
     DPRINT("RTW8852BS: C2H cat %lu class %lu func %lu len %lu\n", Category, Class, Function, C2hLength);
 }
 

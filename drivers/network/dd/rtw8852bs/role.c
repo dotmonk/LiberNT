@@ -37,8 +37,6 @@
 #define RTW_H2C_FUNC_CCTLINFO_UD        2
 #define RTW_H2C_CL_MAC_ADDR_CAM_UPDATE  6
 #define RTW_H2C_FUNC_ADDR_CAM_UPD       0
-#define RTW_H2C_CL_MAC_SEC_CAM          10
-#define RTW_H2C_FUNC_SEC_CAM_UPD        1
 #define RTW_H2C_CL_MAC_MEDIA_RPT        8
 #define RTW_H2C_FUNC_JOININFO           0
 #define RTW_H2C_FUNC_FWROLE_MAINTAIN    4
@@ -350,6 +348,9 @@ RtwVifUpdateKey(
         Slot = RtwHwKeySlot(Generation);
         RtlCopyMemory(Tk, Adapter->MgmtTk, sizeof(Tk));
     }
+    Adapter->HwTxKeySlot = RTW_HW_KEY_NONE;
+    Adapter->HwKeyAckSlot = Slot;
+    Adapter->HwKeyAckSequence = Adapter->H2cSequence;
     NdisReleaseSpinLock(&Adapter->Lock);
 
     if (Slot != RTW_HW_KEY_NONE)

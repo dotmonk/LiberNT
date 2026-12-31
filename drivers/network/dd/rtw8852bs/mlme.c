@@ -311,7 +311,7 @@ RtwSendManagement(
     NdisReleaseSpinLock(&Adapter->Lock);
 
     if (!Protect)
-        return RtwTxFrame(Adapter, Frame, Length, TRUE);
+        return RtwTxFrame(Adapter, Frame, Length, TRUE, RTW_HW_KEY_NONE);
 
     RtlCopyMemory(Protected, Frame, DOT11_HEADER_LENGTH);
     Protected[1] |= DOT11_FC1_PROTECTED;
@@ -319,7 +319,7 @@ RtwSendManagement(
                     Frame + DOT11_HEADER_LENGTH, Length - DOT11_HEADER_LENGTH,
                     Protected + DOT11_HEADER_LENGTH);
     RtlSecureZeroMemory(Tk, sizeof(Tk));
-    return RtwTxFrame(Adapter, Protected, Length + RSNA_CCMP_HDR_LEN + RSNA_CCMP_MIC_LEN, TRUE);
+    return RtwTxFrame(Adapter, Protected, Length + RSNA_CCMP_HDR_LEN + RSNA_CCMP_MIC_LEN, TRUE, RTW_HW_KEY_NONE);
 }
 
 static
@@ -1322,7 +1322,7 @@ RtwSendProbeRequest(
     Length += RtwAppendHtCapabilities(Frame + Length, RTW_HT_CAP_INFO_DEFAULT,
                                       RTW_HT_AMPDU_PARAMS_DEFAULT, RTW_HT_MCS_2SS);
     Length += RtwAppendWmmInfo(Frame + Length);
-    RtwTxFrame(Adapter, Frame, Length, TRUE);
+    RtwTxFrame(Adapter, Frame, Length, TRUE, RTW_HW_KEY_NONE);
 }
 
 static
@@ -1565,7 +1565,7 @@ RtwSaeExchange(
         KeClearEvent(&Adapter->MlmeEvent);
         Adapter->SaeSequence = 0;
         Adapter->MlmeExpect = DOT11_SUBTYPE_AUTH;
-        RtwTxFrame(Adapter, Frame, Length, TRUE);
+        RtwTxFrame(Adapter, Frame, Length, TRUE, RTW_HW_KEY_NONE);
         if (RtwWaitMlme(Adapter, RTW_SAE_TIMEOUT_MS) && Adapter->SaeSequence == Sequence)
             return TRUE;
     }
@@ -1659,7 +1659,7 @@ RtwAuthenticate(
 
         KeClearEvent(&Adapter->MlmeEvent);
         Adapter->MlmeExpect = DOT11_SUBTYPE_AUTH;
-        RtwTxFrame(Adapter, Frame, Length, TRUE);
+        RtwTxFrame(Adapter, Frame, Length, TRUE, RTW_HW_KEY_NONE);
         if (RtwWaitMlme(Adapter, RTW_AUTH_TIMEOUT_MS))
         {
             DPRINT1("RTW8852BS: authentication status %u\n", Adapter->MlmeStatus);
@@ -1761,7 +1761,7 @@ RtwAssociate(
 
         KeClearEvent(&Adapter->MlmeEvent);
         Adapter->MlmeExpect = DOT11_SUBTYPE_ASSOC_RESP;
-        RtwTxFrame(Adapter, Frame, Length, TRUE);
+        RtwTxFrame(Adapter, Frame, Length, TRUE, RTW_HW_KEY_NONE);
         if (RtwWaitMlme(Adapter, RTW_ASSOC_TIMEOUT_MS))
         {
             const UCHAR* Timeout;

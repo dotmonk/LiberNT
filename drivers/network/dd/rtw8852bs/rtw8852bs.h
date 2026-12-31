@@ -339,6 +339,9 @@ typedef struct _RTW_ADAPTER
     ULONG PairwiseGeneration;
     ULONG HwKeyGeneration[RTW_HW_KEY_SLOTS];
     UCHAR HwKeySlot;
+    UCHAR HwTxKeySlot;
+    UCHAR HwKeyAckSlot;
+    UCHAR HwKeyAckSequence;
     ULONGLONG DataRxPn[RTW_RX_REPLAY_COUNTERS];
     RTW_REORDER Reorder[RTW_REORDER_TIDS];
     RTW_TX_AGG TxAgg;
@@ -669,7 +672,8 @@ RtwTxFrame(
     _In_ PRTW_ADAPTER Adapter,
     _In_reads_bytes_(Length) const UCHAR *Frame,
     _In_ ULONG Length,
-    _In_ BOOLEAN Management);
+    _In_ BOOLEAN Management,
+    _In_ UCHAR KeySlot);
 
 NTSTATUS
 RtwVifInit(
